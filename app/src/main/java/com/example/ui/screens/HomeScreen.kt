@@ -1,0 +1,439 @@
+package com.example.ui.screens
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Android
+import androidx.compose.material.icons.rounded.CloudUpload
+import androidx.compose.material.icons.rounded.CropFree
+import androidx.compose.material.icons.rounded.DeleteOutline
+import androidx.compose.material.icons.rounded.Description
+import androidx.compose.material.icons.rounded.Folder
+import androidx.compose.material.icons.rounded.FolderZip
+import androidx.compose.material.icons.rounded.Image
+import androidx.compose.material.icons.rounded.MoreVert
+import androidx.compose.material.icons.rounded.MusicNote
+import androidx.compose.material.icons.rounded.SdStorage
+import androidx.compose.material.icons.rounded.Smartphone
+import androidx.compose.material.icons.rounded.Videocam
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import coil.compose.AsyncImage
+import coil.request.ImageRequest
+import com.example.R
+import com.example.data.model.FileCategory
+import com.example.data.model.FileEntry
+import com.example.data.model.StorageInfo
+import com.example.ui.components.GlassCard
+import com.example.ui.theme.CatAmber
+import com.example.ui.theme.CatAndroid
+import com.example.ui.theme.CatBlue
+import com.example.ui.theme.CatEmerald
+import com.example.ui.theme.CatPink
+import com.example.ui.theme.CatPurple
+import com.example.ui.theme.CatRed
+import com.example.ui.theme.LocalGlassTokens
+import com.example.util.formatStorageGb
+import java.io.File
+
+@Composable
+fun HomeScreen(
+    internalStorage: StorageInfo,
+    sdCardStorage: StorageInfo,
+    recentImages: List<FileEntry>,
+    trashCount: Int,
+    vaultCount: Int,
+    onCategoryClick: (FileCategory) -> Unit,
+    onRecentImageClick: (FileEntry) -> Unit,
+    onInternalStorageClick: () -> Unit,
+    onSdCardClick: () -> Unit,
+    onCloudClick: () -> Unit,
+    onScannerClick: () -> Unit,
+    onSafeFolderClick: () -> Unit,
+    onTrashClick: () -> Unit,
+    onOpenSafPicker: () -> Unit,
+    onOpenServerSheet: () -> Unit,
+    onEmptyTrash: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val tokens = LocalGlassTokens.current
+    val context = LocalContext.current
+    var showOtherMenu by remember { mutableStateOf(false) }
+
+    Box(modifier = modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
+        LazyColumn(
+            modifier = Modifier
+                .fillMaxSize()
+                .widthIn(max = 640.dp),
+            contentPadding = PaddingValues(start = 20.dp, end = 20.dp, top = 8.dp, bottom = 112.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            // Section: Kategori
+            item {
+                SectionHeading(stringResource(R.string.section_categories))
+            }
+            item {
+                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                        LiquidTileCard(
+                            icon = Icons.Rounded.Image,
+                            iconTint = CatBlue,
+                            title = stringResource(R.string.cat_images),
+                            subtitle = stringResource(R.string.browse_subtitle),
+                            testTag = "category_images",
+                            onClick = { onCategoryClick(FileCategory.IMAGES) },
+                            modifier = Modifier.weight(1f)
+                        )
+                        LiquidTileCard(
+                            icon = Icons.Rounded.Videocam,
+                            iconTint = CatPurple,
+                            title = stringResource(R.string.cat_videos),
+                            subtitle = stringResource(R.string.browse_subtitle),
+                            testTag = "category_videos",
+                            onClick = { onCategoryClick(FileCategory.VIDEOS) },
+                            modifier = Modifier.weight(1f)
+                        )
+                    }
+                    Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                        LiquidTileCard(
+                            icon = Icons.Rounded.MusicNote,
+                            iconTint = CatPink,
+                            title = stringResource(R.string.cat_audio),
+                            subtitle = stringResource(R.string.browse_subtitle),
+                            testTag = "category_audio",
+                            onClick = { onCategoryClick(FileCategory.AUDIO) },
+                            modifier = Modifier.weight(1f)
+                        )
+                        LiquidTileCard(
+                            icon = Icons.Rounded.Description,
+                            iconTint = CatAmber,
+                            title = stringResource(R.string.cat_documents),
+                            subtitle = stringResource(R.string.browse_subtitle),
+                            testTag = "category_documents",
+                            onClick = { onCategoryClick(FileCategory.DOCUMENTS) },
+                            modifier = Modifier.weight(1f)
+                        )
+                    }
+                    Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                        LiquidTileCard(
+                            icon = Icons.Rounded.FolderZip,
+                            iconTint = CatEmerald,
+                            title = stringResource(R.string.cat_archives),
+                            subtitle = stringResource(R.string.browse_subtitle),
+                            testTag = "category_archives",
+                            onClick = { onCategoryClick(FileCategory.ARCHIVES) },
+                            modifier = Modifier.weight(1f)
+                        )
+                        LiquidTileCard(
+                            icon = Icons.Rounded.Android,
+                            iconTint = CatAndroid,
+                            title = stringResource(R.string.cat_apps),
+                            subtitle = stringResource(R.string.browse_subtitle),
+                            testTag = "category_apps",
+                            onClick = { onCategoryClick(FileCategory.APPS) },
+                            modifier = Modifier.weight(1f)
+                        )
+                    }
+                }
+            }
+
+            // Section: Gambar terbaru
+            item {
+                Spacer(Modifier.height(6.dp))
+                SectionHeading(stringResource(R.string.section_recent_images))
+            }
+            item {
+                if (recentImages.isEmpty()) {
+                    Text(
+                        text = stringResource(R.string.recent_images_empty),
+                        style = MaterialTheme.typography.bodyLarge,
+                        color = tokens.textSecondary,
+                        modifier = Modifier.padding(vertical = 10.dp)
+                    )
+                } else {
+                    LazyRow(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        items(recentImages, key = { it.id }) { image ->
+                            val model: Any = if (image.path.startsWith("content://")) image.path else File(image.path)
+                            GlassCard(
+                                shape = RoundedCornerShape(18.dp),
+                                contentPadding = 0.dp,
+                                onClick = { onRecentImageClick(image) },
+                                modifier = Modifier
+                                    .size(width = 88.dp, height = 88.dp)
+                                    .testTag("recent_image_${image.name}")
+                            ) {
+                                AsyncImage(
+                                    model = ImageRequest.Builder(context)
+                                        .data(model)
+                                        .crossfade(true)
+                                        .size(200)
+                                        .build(),
+                                    contentDescription = image.name,
+                                    contentScale = ContentScale.Crop,
+                                    modifier = Modifier.fillMaxSize()
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+
+            // Section: Penyimpanan
+            item {
+                Spacer(Modifier.height(6.dp))
+                SectionHeading(stringResource(R.string.section_storage))
+            }
+            item {
+                val internalSubtitle = if (internalStorage.totalBytes > 0L) {
+                    "${formatStorageGb(internalStorage.usedBytes)} / ${formatStorageGb(internalStorage.totalBytes)}"
+                } else {
+                    "Ketuk untuk buka"
+                }
+                val sdSubtitle = if (sdCardStorage.isAvailable && sdCardStorage.totalBytes > 0L) {
+                    "${formatStorageGb(sdCardStorage.usedBytes)} / ${formatStorageGb(sdCardStorage.totalBytes)}"
+                } else {
+                    stringResource(R.string.storage_sd_empty)
+                }
+                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                        LiquidTileCard(
+                            icon = Icons.Rounded.Smartphone,
+                            iconTint = CatBlue,
+                            title = stringResource(R.string.storage_internal),
+                            subtitle = internalSubtitle,
+                            progress = if (internalStorage.totalBytes > 0L) internalStorage.usedFraction else null,
+                            testTag = "storage_internal_card",
+                            onClick = onInternalStorageClick,
+                            modifier = Modifier.weight(1f)
+                        )
+                        LiquidTileCard(
+                            icon = Icons.Rounded.SdStorage,
+                            iconTint = CatPurple,
+                            title = stringResource(R.string.storage_sd),
+                            subtitle = sdSubtitle,
+                            progress = if (sdCardStorage.isAvailable && sdCardStorage.totalBytes > 0L) sdCardStorage.usedFraction else null,
+                            testTag = "storage_sd_card",
+                            onClick = onSdCardClick,
+                            modifier = Modifier.weight(1f)
+                        )
+                    }
+                    Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                        LiquidTileCard(
+                            icon = Icons.Rounded.CloudUpload,
+                            iconTint = CatEmerald,
+                            title = stringResource(R.string.storage_cloud),
+                            subtitle = stringResource(R.string.storage_cloud_sub),
+                            testTag = "storage_cloud_card",
+                            onClick = onCloudClick,
+                            modifier = Modifier.weight(1f)
+                        )
+                        LiquidTileCard(
+                            icon = Icons.Rounded.CropFree,
+                            iconTint = CatPink,
+                            title = stringResource(R.string.storage_scanner),
+                            subtitle = stringResource(R.string.storage_scanner_sub),
+                            testTag = "storage_scanner_card",
+                            onClick = onScannerClick,
+                            modifier = Modifier.weight(1f)
+                        )
+                    }
+                }
+            }
+
+            // Section: Yang lain
+            item {
+                Spacer(Modifier.height(6.dp))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    SectionHeading(stringResource(R.string.section_other))
+                    Box {
+                        IconButton(
+                            onClick = { showOtherMenu = true },
+                            modifier = Modifier.testTag("other_more_button")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.MoreVert,
+                                contentDescription = stringResource(R.string.cd_more),
+                                tint = tokens.textSecondary
+                            )
+                        }
+                        DropdownMenu(
+                            expanded = showOtherMenu,
+                            onDismissRequest = { showOtherMenu = false }
+                        ) {
+                            DropdownMenuItem(
+                                text = { Text("Pilih Folder SAF") },
+                                onClick = {
+                                    showOtherMenu = false
+                                    onOpenSafPicker()
+                                }
+                            )
+                            DropdownMenuItem(
+                                text = { Text("Server Wi-Fi Lokal") },
+                                onClick = {
+                                    showOtherMenu = false
+                                    onOpenServerSheet()
+                                }
+                            )
+                            if (trashCount > 0) {
+                                DropdownMenuItem(
+                                    text = { Text("Kosongkan Sampah ($trashCount)") },
+                                    onClick = {
+                                        showOtherMenu = false
+                                        onEmptyTrash()
+                                    }
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+            item {
+                Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    LiquidTileCard(
+                        icon = Icons.Rounded.Folder,
+                        iconTint = CatAmber,
+                        title = stringResource(R.string.other_safe_folder),
+                        subtitle = if (vaultCount > 0) "$vaultCount file terkunci" else null,
+                        testTag = "other_safe_folder_card",
+                        onClick = onSafeFolderClick,
+                        modifier = Modifier.weight(1f)
+                    )
+                    LiquidTileCard(
+                        icon = Icons.Rounded.DeleteOutline,
+                        iconTint = CatRed,
+                        title = stringResource(R.string.other_trash),
+                        subtitle = if (trashCount > 0) "$trashCount item" else null,
+                        testTag = "other_trash_card",
+                        onClick = onTrashClick,
+                        modifier = Modifier.weight(1f)
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun SectionHeading(text: String) {
+    val tokens = LocalGlassTokens.current
+    Text(
+        text = text,
+        style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold),
+        color = tokens.textPrimary,
+        modifier = Modifier.padding(vertical = 2.dp)
+    )
+}
+
+@Composable
+private fun LiquidTileCard(
+    icon: ImageVector,
+    iconTint: Color,
+    title: String,
+    subtitle: String?,
+    testTag: String,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    progress: Float? = null
+) {
+    val tokens = LocalGlassTokens.current
+    GlassCard(
+        modifier = modifier
+            .height(if (progress != null) 80.dp else 72.dp)
+            .testTag(testTag),
+        shape = RoundedCornerShape(22.dp),
+        contentPadding = 14.dp,
+        onClick = onClick
+    ) {
+        Column(
+            modifier = Modifier.fillMaxSize(),
+            verticalArrangement = Arrangement.Center
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Icon(
+                    imageVector = icon,
+                    contentDescription = title,
+                    tint = iconTint,
+                    modifier = Modifier.size(26.dp)
+                )
+                Spacer(Modifier.width(10.dp))
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = title,
+                        style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                        color = tokens.textPrimary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    if (!subtitle.isNullOrBlank()) {
+                        Spacer(Modifier.height(1.dp))
+                        Text(
+                            text = subtitle,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = tokens.textSecondary,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
+            }
+            if (progress != null) {
+                Spacer(Modifier.height(6.dp))
+                LinearProgressIndicator(
+                    progress = { progress },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(4.dp)
+                        .clip(RoundedCornerShape(4.dp)),
+                    color = iconTint,
+                    trackColor = iconTint.copy(alpha = 0.18f)
+                )
+            }
+        }
+    }
+}

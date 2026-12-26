@@ -1,0 +1,6 @@
+{
+  "name": "KG Manager",
+  "description": "Aplikasi penjelajah file Android modern dengan tampilan Liquid Glass, mode terang & gelap, Folder Aman, Sampah, Pemindai, dan Server Wi-Fi lokal.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

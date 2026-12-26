@@ -1,0 +1,698 @@
+package com.example.ui.state
+
+import android.app.Application
+import android.content.Intent
+import android.net.Uri
+import android.os.Environment
+import android.provider.DocumentsContract
+import androidx.lifecycle.AndroidViewModel
+import androidx.lifecycle.viewModelScope
+import com.example.KgManagerApp
+import com.example.data.local.SafeVaultItemEntity
+import com.example.data.local.TrashItemEntity
+import com.example.data.model.AppFontStyle
+import com.example.data.model.AppPreferences
+import com.example.data.model.ClipboardState
+import com.example.data.model.CloudService
+import com.example.data.model.FileCategory
+import com.example.data.model.FileEntry
+import com.example.data.model.NavTab
+import com.example.data.model.OverlayScreen
+import com.example.data.model.PendingClipboardMode
+import com.example.data.model.ScannerResult
+import com.example.data.model.ServerStatus
+import com.example.data.model.SortDirection
+import com.example.data.model.SortOption
+import com.example.data.model.StorageInfo
+import com.example.data.repository.ScannerAndArchiveHelper
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharedFlow
+import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asSharedFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.launch
+import java.io.File
+
+data class ExplorerUiState(
+    val currentPath: String? = null,
+    val currentTitle: String = "Pilih Folder",
+    val isSafMode: Boolean = false,
+    val safTreeUri: String? = null,
+    val pathStack: List<Pair<String, String>> = emptyList(),
+    val entries: List<FileEntry> = emptyList(),
+    val isLoading: Boolean = false,
+    val errorMessage: String? = null,
+    val sortOption: SortOption = SortOption.NAME,
+    val sortDirection: SortDirection = SortDirection.ASC,
+    val selectedIds: Set<String> = emptySet(),
+    val clipboard: ClipboardState? = null
+)
+
+class KgManagerViewModel(application: Application) : AndroidViewModel(application) {
+    private val container = (application as KgManagerApp).container
+    val prefsRepo = container.preferencesRepository
+    val storageRepo = container.storageRepository
+    val httpServer = container.localHttpServer
+
+    val preferences: StateFlow<AppPreferences> = prefsRepo.preferencesFlow.stateIn(
+        scope = viewModelScope,
+        started = SharingStarted.WhileSubscribed(5000),
+        initialValue = AppPreferences()
+    )
+
+    val trashItems: StateFlow<List<TrashItemEntity>> = storageRepo.trashItemsFlow.stateIn(
+        scope = viewModelScope,
+        started = SharingStarted.WhileSubscribed(5000),
+        initialValue = emptyList()
+    )
+
+    val safeVaultItems: StateFlow<List<SafeVaultItemEntity>> = storageRepo.safeVaultItemsFlow.stateIn(
+        scope = viewModelScope,
+        started = SharingStarted.WhileSubscribed(5000),
+        initialValue = emptyList()
+    )
+
+    val serverStatus: StateFlow<ServerStatus> = httpServer.status
+
+    private val _currentTab = MutableStateFlow(NavTab.HOME)
+    val currentTab: StateFlow<NavTab> = _currentTab.asStateFlow()
+
+    private val _overlayStack = MutableStateFlow<List<OverlayScreen>>(emptyList())
+    val overlayStack: StateFlow<List<OverlayScreen>> = _overlayStack.asStateFlow()
+
+    private val _hasAllFilesAccess = MutableStateFlow(storageRepo.hasAllFilesAccess())
+    val hasAllFilesAccess: StateFlow<Boolean> = _hasAllFilesAccess.asStateFlow()
+
+    private val _internalStorage = MutableStateFlow(storageRepo.getInternalStorageInfo())
+    val internalStorage: StateFlow<StorageInfo> = _internalStorage.asStateFlow()
+
+    private val _sdCardStorage = MutableStateFlow(storageRepo.getSdCardInfo())
+    val sdCardStorage: StateFlow<StorageInfo> = _sdCardStorage.asStateFlow()
+
+    private val _recentImages = MutableStateFlow<List<FileEntry>>(emptyList())
+    val recentImages: StateFlow<List<FileEntry>> = _recentImages.asStateFlow()
+
+    private val _cloudServices = MutableStateFlow<List<CloudService>>(storageRepo.getCloudServices())
+    val cloudServices: StateFlow<List<CloudService>> = _cloudServices.asStateFlow()
+
+    private val _explorer = MutableStateFlow(ExplorerUiState())
+    val explorer: StateFlow<ExplorerUiState> = _explorer.asStateFlow()
+
+    private val _categoryFiles = MutableStateFlow<List<FileEntry>>(emptyList())
+    val categoryFiles: StateFlow<List<FileEntry>> = _categoryFiles.asStateFlow()
+
+    private val _isCategoryLoading = MutableStateFlow(false)
+    val isCategoryLoading: StateFlow<Boolean> = _isCategoryLoading.asStateFlow()
+
+    private val _scannerResult = MutableStateFlow(ScannerResult())
+    val scannerResult: StateFlow<ScannerResult> = _scannerResult.asStateFlow()
+
+    private val _searchQuery = MutableStateFlow("")
+    val searchQuery: StateFlow<String> = _searchQuery.asStateFlow()
+
+    private val _searchResults = MutableStateFlow<List<FileEntry>>(emptyList())
+    val searchResults: StateFlow<List<FileEntry>> = _searchResults.asStateFlow()
+
+    private val _isSearching = MutableStateFlow(false)
+    val isSearching: StateFlow<Boolean> = _isSearching.asStateFlow()
+
+    private val _isVaultUnlocked = MutableStateFlow(false)
+    val isVaultUnlocked: StateFlow<Boolean> = _isVaultUnlocked.asStateFlow()
+
+    private val _showServerSheet = MutableStateFlow(false)
+    val showServerSheet: StateFlow<Boolean> = _showServerSheet.asStateFlow()
+
+    private val _messages = MutableSharedFlow<String>(extraBufferCapacity = 8)
+    val messages: SharedFlow<String> = _messages.asSharedFlow()
+
+    private var searchJob: Job? = null
+
+    init {
+        refreshSystemState()
+    }
+
+    fun refreshSystemState() {
+        val granted = storageRepo.hasAllFilesAccess()
+        _hasAllFilesAccess.value = granted
+        _internalStorage.value = storageRepo.getInternalStorageInfo()
+        _sdCardStorage.value = storageRepo.getSdCardInfo()
+        _cloudServices.value = storageRepo.getCloudServices()
+        if (granted) {
+            loadRecentImages()
+            if (_explorer.value.currentPath == null && _explorer.value.safTreeUri == null) {
+                openLocalDirectory(storageRepo.getPrimaryStorageRoot().absolutePath, resetStack = true)
+            } else if (_explorer.value.currentPath != null) {
+                reloadCurrentDirectory()
+            }
+        }
+    }
+
+    private fun loadRecentImages() {
+        viewModelScope.launch {
+            _recentImages.value = storageRepo.getRecentImages(12)
+        }
+    }
+
+    fun selectTab(tab: NavTab) {
+        _overlayStack.value = emptyList()
+        _currentTab.value = tab
+        if (tab == NavTab.HOME || tab == NavTab.FILES) {
+            refreshSystemState()
+        }
+    }
+
+    fun pushOverlay(screen: OverlayScreen) {
+        _overlayStack.value = _overlayStack.value + screen
+        when (screen) {
+            is OverlayScreen.CategoryBrowser -> loadCategory(screen.category)
+            OverlayScreen.SafeFolder -> _isVaultUnlocked.value = false
+            OverlayScreen.Cloud -> _cloudServices.value = storageRepo.getCloudServices()
+            else -> Unit
+        }
+    }
+
+    fun popOverlay() {
+        val stack = _overlayStack.value
+        if (stack.isNotEmpty()) {
+            val popped = stack.last()
+            if (popped is OverlayScreen.SafeFolder) _isVaultUnlocked.value = false
+            _overlayStack.value = stack.dropLast(1)
+        }
+    }
+
+    fun setShowServerSheet(show: Boolean) {
+        _showServerSheet.value = show
+    }
+
+    fun toggleDarkMode() = viewModelScope.launch {
+        prefsRepo.setDarkMode(!preferences.value.isDarkMode)
+    }
+
+    fun setDarkMode(enabled: Boolean) = viewModelScope.launch {
+        prefsRepo.setDarkMode(enabled)
+    }
+
+    fun toggleShowHidden() = viewModelScope.launch {
+        val next = !preferences.value.showHiddenFiles
+        prefsRepo.setShowHidden(next)
+        reloadCurrentDirectory(showHiddenOverride = next)
+    }
+
+    fun setShowHidden(enabled: Boolean) = viewModelScope.launch {
+        prefsRepo.setShowHidden(enabled)
+        reloadCurrentDirectory(showHiddenOverride = enabled)
+    }
+
+    fun setGridMode(enabled: Boolean) = viewModelScope.launch {
+        prefsRepo.setGridMode(enabled)
+    }
+
+    fun setGlassBlur(enabled: Boolean) = viewModelScope.launch {
+        prefsRepo.setGlassBlur(enabled)
+    }
+
+    fun setSlidingCapsule(enabled: Boolean) = viewModelScope.launch {
+        prefsRepo.setSlidingCapsule(enabled)
+    }
+
+    fun setFontStyle(style: AppFontStyle) = viewModelScope.launch {
+        prefsRepo.setFontStyle(style)
+    }
+
+    // Explorer navigation
+    fun openLocalDirectory(path: String, resetStack: Boolean = false) {
+        val file = File(path)
+        val rootPath = storageRepo.getPrimaryStorageRoot().absolutePath
+        val title = when {
+            path == rootPath -> "Penyimpanan Internal"
+            path == _sdCardStorage.value.path && path.isNotBlank() -> "Kartu SD"
+            else -> file.name.ifBlank { "Penyimpanan" }
+        }
+        val currentStack = if (resetStack) emptyList() else _explorer.value.pathStack
+        val nextStack = if (resetStack || currentStack.lastOrNull()?.first == path) {
+            listOf(path to title)
+        } else {
+            currentStack + (path to title)
+        }
+        _explorer.value = _explorer.value.copy(
+            currentPath = path,
+            currentTitle = title,
+            isSafMode = false,
+            safTreeUri = null,
+            pathStack = if (resetStack) listOf(path to title) else nextStack,
+            selectedIds = emptySet()
+        )
+        reloadCurrentDirectory()
+    }
+
+    fun openSafTree(uri: Uri) {
+        viewModelScope.launch {
+            runCatching {
+                val flags = Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION
+                getApplication<Application>().contentResolver.takePersistableUriPermission(uri, flags)
+            }
+            prefsRepo.addSafTreeUri(uri.toString())
+            val docId = runCatching { DocumentsContract.getTreeDocumentId(uri) }.getOrDefault(uri.lastPathSegment ?: "Folder")
+            val label = docId.substringAfterLast(':').substringAfterLast('/').ifBlank { "Folder HP" }
+            val rootDocUri = runCatching {
+                DocumentsContract.buildDocumentUriUsingTree(uri, docId).toString()
+            }.getOrNull()
+            _explorer.value = _explorer.value.copy(
+                currentPath = rootDocUri,
+                currentTitle = label,
+                isSafMode = true,
+                safTreeUri = uri.toString(),
+                pathStack = listOf((rootDocUri ?: uri.toString()) to label),
+                selectedIds = emptySet()
+            )
+            reloadCurrentDirectory()
+            _messages.tryEmit("Folder '$label' berhasil dibuka")
+        }
+    }
+
+    fun openEntry(entry: FileEntry) {
+        if (entry.isDirectory) {
+            if (entry.isSaf && entry.safTreeUri != null) {
+                val nextStack = _explorer.value.pathStack + (entry.path to entry.name)
+                _explorer.value = _explorer.value.copy(
+                    currentPath = entry.path,
+                    currentTitle = entry.name,
+                    isSafMode = true,
+                    safTreeUri = entry.safTreeUri,
+                    pathStack = nextStack,
+                    selectedIds = emptySet()
+                )
+                reloadCurrentDirectory()
+            } else {
+                openLocalDirectory(entry.path)
+            }
+        } else {
+            pushOverlay(OverlayScreen.Preview(entry))
+        }
+    }
+
+    fun navigateUpInExplorer(): Boolean {
+        val state = _explorer.value
+        if (state.pathStack.size <= 1) {
+            if (state.isSafMode) {
+                // Return to root picker or internal storage if permitted
+                if (_hasAllFilesAccess.value) {
+                    openLocalDirectory(storageRepo.getPrimaryStorageRoot().absolutePath, resetStack = true)
+                } else {
+                    _explorer.value = ExplorerUiState()
+                }
+                return true
+            }
+            return false
+        }
+        val popped = state.pathStack.dropLast(1)
+        val target = popped.last()
+        _explorer.value = state.copy(
+            currentPath = target.first,
+            currentTitle = target.second,
+            pathStack = popped,
+            selectedIds = emptySet()
+        )
+        reloadCurrentDirectory()
+        return true
+    }
+
+    fun jumpToStackIndex(index: Int) {
+        val state = _explorer.value
+        if (index !in state.pathStack.indices) return
+        val newStack = state.pathStack.take(index + 1)
+        val target = newStack.last()
+        _explorer.value = state.copy(
+            currentPath = target.first,
+            currentTitle = target.second,
+            pathStack = newStack,
+            selectedIds = emptySet()
+        )
+        reloadCurrentDirectory()
+    }
+
+    fun updateSort(option: SortOption, direction: SortDirection) {
+        _explorer.value = _explorer.value.copy(sortOption = option, sortDirection = direction)
+        reloadCurrentDirectory()
+        val top = _overlayStack.value.lastOrNull()
+        if (top is OverlayScreen.CategoryBrowser) {
+            loadCategory(top.category)
+        }
+    }
+
+    fun reloadCurrentDirectory(showHiddenOverride: Boolean? = null) {
+        val state = _explorer.value
+        val showHidden = showHiddenOverride ?: preferences.value.showHiddenFiles
+        val path = state.currentPath ?: return
+        viewModelScope.launch {
+            _explorer.value = _explorer.value.copy(isLoading = true, errorMessage = null)
+            val result = if (state.isSafMode && state.safTreeUri != null) {
+                storageRepo.listSafDirectory(
+                    treeUriString = state.safTreeUri,
+                    parentDocumentUriString = path,
+                    showHidden = showHidden,
+                    sortOption = state.sortOption,
+                    sortDirection = state.sortDirection
+                )
+            } else {
+                storageRepo.listDirectory(
+                    path = path,
+                    showHidden = showHidden,
+                    sortOption = state.sortOption,
+                    sortDirection = state.sortDirection
+                )
+            }
+            result.onSuccess { list ->
+                _explorer.value = _explorer.value.copy(entries = list, isLoading = false)
+            }.onFailure { err ->
+                _explorer.value = _explorer.value.copy(
+                    entries = emptyList(),
+                    isLoading = false,
+                    errorMessage = err.localizedMessage ?: "Gagal membaca folder"
+                )
+            }
+        }
+    }
+
+    fun toggleSelection(entry: FileEntry) {
+        val current = _explorer.value.selectedIds
+        val updated = if (entry.id in current) current - entry.id else current + entry.id
+        _explorer.value = _explorer.value.copy(selectedIds = updated)
+    }
+
+    fun clearSelection() {
+        _explorer.value = _explorer.value.copy(selectedIds = emptySet())
+    }
+
+    fun selectedEntries(): List<FileEntry> {
+        val ids = _explorer.value.selectedIds
+        return _explorer.value.entries.filter { it.id in ids }
+    }
+
+    fun createFolder(name: String) {
+        val state = _explorer.value
+        val parent = state.currentPath ?: return
+        viewModelScope.launch {
+            storageRepo.createFolder(parent, name, state.isSafMode)
+                .onSuccess {
+                    _messages.tryEmit("Folder '$name' dibuat")
+                    reloadCurrentDirectory()
+                }
+                .onFailure {
+                    _messages.tryEmit(it.localizedMessage ?: "Gagal membuat folder")
+                }
+        }
+    }
+
+    fun renameEntry(entry: FileEntry, newName: String) {
+        viewModelScope.launch {
+            storageRepo.renameEntry(entry, newName)
+                .onSuccess {
+                    _messages.tryEmit("Berhasil diganti menjadi '$newName'")
+                    reloadCurrentDirectory()
+                    refreshActiveCategoryIfAny()
+                }
+                .onFailure {
+                    _messages.tryEmit(it.localizedMessage ?: "Gagal mengganti nama")
+                }
+        }
+    }
+
+    fun stageClipboard(entries: List<FileEntry>, mode: PendingClipboardMode) {
+        if (entries.isEmpty()) return
+        _explorer.value = _explorer.value.copy(
+            clipboard = ClipboardState(entries = entries, mode = mode),
+            selectedIds = emptySet()
+        )
+        val verb = if (mode == PendingClipboardMode.COPY) "disalin" else "siap dipindahkan"
+        _messages.tryEmit("${entries.size} item $verb. Buka folder tujuan lalu ketuk Tempel.")
+    }
+
+    fun clearClipboard() {
+        _explorer.value = _explorer.value.copy(clipboard = null)
+    }
+
+    fun pasteClipboard() {
+        val clip = _explorer.value.clipboard ?: return
+        val destPath = _explorer.value.currentPath ?: return
+        if (_explorer.value.isSafMode) {
+            _messages.tryEmit("Tempel langsung tersedia di folder Penyimpanan Internal")
+            return
+        }
+        viewModelScope.launch {
+            storageRepo.copyOrMoveToDirectory(
+                entries = clip.entries,
+                targetDirPath = destPath,
+                move = clip.mode == PendingClipboardMode.MOVE
+            ).onSuccess { count ->
+                _explorer.value = _explorer.value.copy(clipboard = null)
+                _messages.tryEmit("$count item berhasil diproses")
+                reloadCurrentDirectory()
+                _internalStorage.value = storageRepo.getInternalStorageInfo()
+            }.onFailure {
+                _messages.tryEmit(it.localizedMessage ?: "Gagal memproses file")
+            }
+        }
+    }
+
+    fun moveToTrash(entries: List<FileEntry>) {
+        if (entries.isEmpty()) return
+        viewModelScope.launch {
+            storageRepo.moveToTrash(entries)
+                .onSuccess { count ->
+                    _explorer.value = _explorer.value.copy(selectedIds = emptySet())
+                    _messages.tryEmit("$count item dipindahkan ke Sampah")
+                    reloadCurrentDirectory()
+                    refreshActiveCategoryIfAny()
+                    loadRecentImages()
+                    _internalStorage.value = storageRepo.getInternalStorageInfo()
+                }
+                .onFailure {
+                    _messages.tryEmit(it.localizedMessage ?: "Gagal memindahkan ke Sampah")
+                }
+        }
+    }
+
+    fun restoreTrashItem(item: TrashItemEntity) = viewModelScope.launch {
+        storageRepo.restoreFromTrash(item)
+            .onSuccess {
+                _messages.tryEmit("'${item.originalName}' dipulihkan")
+                reloadCurrentDirectory()
+                loadRecentImages()
+            }
+            .onFailure {
+                _messages.tryEmit(it.localizedMessage ?: "Gagal memulihkan file")
+            }
+    }
+
+    fun deleteTrashItemPermanently(item: TrashItemEntity) = viewModelScope.launch {
+        storageRepo.deleteTrashPermanently(item)
+            .onSuccess {
+                _messages.tryEmit("'${item.originalName}' dihapus permanen")
+                _internalStorage.value = storageRepo.getInternalStorageInfo()
+            }
+    }
+
+    fun emptyTrash() = viewModelScope.launch {
+        storageRepo.emptyTrash()
+            .onSuccess {
+                _messages.tryEmit("Sampah telah dikosongkan")
+                _internalStorage.value = storageRepo.getInternalStorageInfo()
+            }
+    }
+
+    fun moveToSafeVault(entries: List<FileEntry>) {
+        val filesOnly = entries.filter { !it.isDirectory }
+        if (filesOnly.isEmpty()) {
+            _messages.tryEmit("Folder Aman hanya menerima file (bukan folder)")
+            return
+        }
+        viewModelScope.launch {
+            storageRepo.moveToSafeVault(filesOnly)
+                .onSuccess { count ->
+                    _explorer.value = _explorer.value.copy(selectedIds = emptySet())
+                    _messages.tryEmit("$count file dipindahkan ke Folder Aman")
+                    reloadCurrentDirectory()
+                    refreshActiveCategoryIfAny()
+                    loadRecentImages()
+                }
+                .onFailure {
+                    _messages.tryEmit(it.localizedMessage ?: "Gagal memindahkan ke Folder Aman")
+                }
+        }
+    }
+
+    fun restoreVaultItem(item: SafeVaultItemEntity) = viewModelScope.launch {
+        storageRepo.restoreFromSafeVault(item)
+            .onSuccess {
+                _messages.tryEmit("'${item.displayName}' dikeluarkan dari Folder Aman")
+                reloadCurrentDirectory()
+            }
+            .onFailure {
+                _messages.tryEmit(it.localizedMessage ?: "Gagal mengeluarkan file")
+            }
+    }
+
+    fun deleteVaultItem(item: SafeVaultItemEntity) = viewModelScope.launch {
+        storageRepo.deleteVaultItem(item)
+            .onSuccess { _messages.tryEmit("'${item.displayName}' dihapus") }
+    }
+
+    fun zipSelectedEntries(entries: List<FileEntry>, zipName: String) {
+        val targetDir = if (!_explorer.value.isSafMode && _explorer.value.currentPath != null) {
+            File(_explorer.value.currentPath!!)
+        } else {
+            File(storageRepo.getPrimaryStorageRoot(), Environment.DIRECTORY_DOWNLOADS).apply { mkdirs() }
+        }
+        val cleanName = if (zipName.endsWith(".zip", ignoreCase = true)) zipName else "$zipName.zip"
+        viewModelScope.launch {
+            ScannerAndArchiveHelper.zipFiles(
+                context = getApplication(),
+                entries = entries,
+                outputZipFile = File(targetDir, cleanName)
+            ).onSuccess {
+                _explorer.value = _explorer.value.copy(selectedIds = emptySet())
+                _messages.tryEmit("Arsip '$cleanName' selesai dibuat")
+                reloadCurrentDirectory()
+            }.onFailure {
+                _messages.tryEmit(it.localizedMessage ?: "Gagal mengompres arsip")
+            }
+        }
+    }
+
+    fun extractArchive(entry: FileEntry) {
+        val baseDir = if (!entry.isSaf) File(entry.path).parentFile else null
+        val targetRoot = baseDir ?: File(storageRepo.getPrimaryStorageRoot(), Environment.DIRECTORY_DOWNLOADS)
+        val extractDir = File(targetRoot, entry.name.substringBeforeLast('.'))
+        viewModelScope.launch {
+            ScannerAndArchiveHelper.extractZip(getApplication(), entry, extractDir)
+                .onSuccess {
+                    _messages.tryEmit("Berhasil diekstrak ke '${it.name}'")
+                    reloadCurrentDirectory()
+                }
+                .onFailure {
+                    _messages.tryEmit(it.localizedMessage ?: "Gagal mengekstrak arsip (format harus ZIP)")
+                }
+        }
+    }
+
+    // PIN Management
+    fun setupVaultPin(pin: String) = viewModelScope.launch {
+        prefsRepo.saveVaultPin(pin)
+        _isVaultUnlocked.value = true
+        _messages.tryEmit("PIN Folder Aman berhasil disimpan")
+    }
+
+    fun verifyVaultPin(pin: String, onResult: (Boolean) -> Unit) = viewModelScope.launch {
+        val ok = prefsRepo.verifyVaultPin(pin)
+        if (ok) _isVaultUnlocked.value = true
+        onResult(ok)
+    }
+
+    fun resetVaultPin() = viewModelScope.launch {
+        prefsRepo.clearVaultPin()
+        _isVaultUnlocked.value = false
+        _messages.tryEmit("PIN Folder Aman direset")
+    }
+
+    // Categories
+    fun loadCategory(category: FileCategory) {
+        viewModelScope.launch {
+            _isCategoryLoading.value = true
+            val list = storageRepo.queryCategory(
+                category = category,
+                showHidden = preferences.value.showHiddenFiles,
+                sortOption = _explorer.value.sortOption,
+                sortDirection = _explorer.value.sortDirection
+            )
+            _categoryFiles.value = list
+            _isCategoryLoading.value = false
+        }
+    }
+
+    private fun refreshActiveCategoryIfAny() {
+        val top = _overlayStack.value.filterIsInstance<OverlayScreen.CategoryBrowser>().lastOrNull()
+        if (top != null) loadCategory(top.category)
+    }
+
+    // Scanner
+    fun runStorageScan() {
+        if (!storageRepo.hasAllFilesAccess()) {
+            _scannerResult.value = ScannerResult(
+                errorMessage = "Berikan izin Akses Semua File agar pemindai dapat memeriksa seluruh penyimpanan."
+            )
+            return
+        }
+        viewModelScope.launch {
+            _scannerResult.value = ScannerResult(isScanning = true)
+            val result = ScannerAndArchiveHelper.scanDirectory(storageRepo.getPrimaryStorageRoot())
+            _scannerResult.value = result
+        }
+    }
+
+    fun moveScannedFilesToTrash(entries: List<FileEntry>) {
+        viewModelScope.launch {
+            storageRepo.moveToTrash(entries)
+                .onSuccess { count ->
+                    _messages.tryEmit("$count file dipindahkan ke Sampah")
+                    runStorageScan()
+                    _internalStorage.value = storageRepo.getInternalStorageInfo()
+                }
+        }
+    }
+
+    // Search
+    fun updateSearchQuery(query: String) {
+        _searchQuery.value = query
+        searchJob?.cancel()
+        if (query.trim().length < 2) {
+            _searchResults.value = emptyList()
+            _isSearching.value = false
+            return
+        }
+        searchJob = viewModelScope.launch {
+            delay(250)
+            _isSearching.value = true
+            _searchResults.value = storageRepo.searchFiles(query, preferences.value.showHiddenFiles)
+            _isSearching.value = false
+        }
+    }
+
+    // Wi-Fi HTTP Server
+    fun toggleHttpServer() {
+        if (serverStatus.value.isRunning) {
+            httpServer.stop()
+            _messages.tryEmit("Server Wi-Fi dihentikan")
+        } else {
+            val rootDir = if (!_explorer.value.isSafMode && _explorer.value.currentPath != null) {
+                File(_explorer.value.currentPath!!).takeIf { it.exists() && it.canRead() }
+                    ?: storageRepo.getPrimaryStorageRoot()
+            } else {
+                storageRepo.getPrimaryStorageRoot()
+            }
+            httpServer.start(rootDir, preferences.value.serverPort)
+        }
+    }
+
+    fun shareEntries(entries: List<FileEntry>) {
+        if (!storageRepo.shareEntries(entries)) {
+            _messages.tryEmit("Tidak ada aplikasi untuk membagikan file ini")
+        }
+    }
+
+    fun openWithSystem(entry: FileEntry) {
+        if (!storageRepo.openWithSystem(entry)) {
+            _messages.tryEmit("Tidak ada aplikasi yang mendukung file ini")
+        }
+    }
+
+    override fun onCleared() {
+        super.onCleared()
+        httpServer.stop()
+    }
+}

@@ -1,0 +1,19 @@
+package com.example.data
+
+import android.content.Context
+import com.example.data.local.KgDatabase
+import com.example.data.local.PreferencesRepository
+import com.example.data.repository.StorageRepository
+import com.example.data.server.LocalHttpServer
+
+class AppContainer(context: Context) {
+    private val appContext = context.applicationContext
+    private val database: KgDatabase = KgDatabase.getInstance(appContext)
+    val preferencesRepository: PreferencesRepository = PreferencesRepository(appContext)
+    val storageRepository: StorageRepository = StorageRepository(
+        context = appContext,
+        trashDao = database.trashDao(),
+        safeVaultDao = database.safeVaultDao()
+    )
+    val localHttpServer: LocalHttpServer = LocalHttpServer()
+}
