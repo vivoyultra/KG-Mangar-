@@ -4,10 +4,15 @@ import android.net.Uri
 import android.widget.VideoView
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.background
@@ -67,6 +72,7 @@ import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -79,9 +85,11 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
@@ -94,13 +102,18 @@ import coil.compose.AsyncImage
 import coil.request.ImageRequest
 import com.example.data.model.FileEntry
 import com.example.ui.components.FocusedGlassDialog
+import com.example.data.model.AppMotionLevel
 import com.example.ui.theme.CatRed
+import com.example.ui.theme.KgMotion
 import com.example.ui.theme.LocalGlassTokens
+import com.example.ui.theme.LocalMotionLevel
+import com.example.ui.theme.gsapReveal
 import com.example.util.formatDayMonth
 import com.example.util.formatFileSize
 import com.example.util.formatHourMinute
 import com.example.util.formatTimestamp
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import java.io.File
 
 @Composable
@@ -125,6 +138,7 @@ fun FullscreenMediaViewer(
     BackHandler(onBack = onBack)
     val context = LocalContext.current
     val tokens = LocalGlassTokens.current
+    val motionLevel = LocalMotionLevel.current
 
     var controlsVisible by remember { mutableStateOf(true) }
     var showMoreMenu by remember { mutableStateOf(false) }
@@ -133,10 +147,12 @@ fun FullscreenMediaViewer(
     var showRenameDialog by remember { mutableStateOf(false) }
     var folderPickerMode by remember { mutableStateOf<String?>(null) } // "copy" or "move"
 
-    // Image zoom/pan state
-    var imgScale by remember { mutableFloatStateOf(1f) }
-    var imgOffsetX by remember { mutableFloatStateOf(0f) }
-    var imgOffsetY by remember { mutableFloatStateOf(0f) }
+    // Smooth GPU-animated image zoom/pan state
+    val coroutineScope = rememberCoroutineScope()
+    val imgScaleAnim = remember { Animatable(1f) }
+    val imgOffsetXAnim = remember { Animatable(0f) }
+    val imgOffsetYAnim = remember { Animatable(0f) }
+    var viewportSize by remember { mutableStateOf(IntSize.Zero) }
 
     // Video playback state
     var videoViewRef by remember { mutableStateOf<VideoView?>(null) }
@@ -182,9 +198,13 @@ fun FullscreenMediaViewer(
             } else {
                 File(entry.path)
             }
+            val zoomSpring = remember {
+                spring<Float>(dampingRatio = 0.86f, stiffness = Spring.StiffnessMediumLow)
+            }
             Box(
                 modifier = Modifier
                     .fillMaxSize()
+                    .onSizeChanged { viewportSize = it }
                     .pointerInput(entry.id) {
                         detectTapGestures(
                             onTap = {
@@ -194,27 +214,57 @@ fun FullscreenMediaViewer(
                                     controlsVisible = !controlsVisible
                                 }
                             },
-                            onDoubleTap = {
-                                if (imgScale > 1.05f) {
-                                    imgScale = 1f
-                                    imgOffsetX = 0f
-                                    imgOffsetY = 0f
-                                } else {
-                                    imgScale = 2.6f
+                            onDoubleTap = { tapOffset ->
+                                coroutineScope.launch {
+                                    if (imgScaleAnim.targetValue > 1.05f || imgScaleAnim.value > 1.05f) {
+                                        if (motionLevel == AppMotionLevel.OFF) {
+                                            imgScaleAnim.snapTo(1f)
+                                            imgOffsetXAnim.snapTo(0f)
+                                            imgOffsetYAnim.snapTo(0f)
+                                        } else {
+                                            launch { imgScaleAnim.animateTo(1f, zoomSpring) }
+                                            launch { imgOffsetXAnim.animateTo(0f, zoomSpring) }
+                                            launch { imgOffsetYAnim.animateTo(0f, zoomSpring) }
+                                        }
+                                    } else {
+                                        val targetScale = 2.6f
+                                        val w = viewportSize.width.toFloat().coerceAtLeast(1f)
+                                        val h = viewportSize.height.toFloat().coerceAtLeast(1f)
+                                        val maxX = ((w * targetScale) - w) / 2f
+                                        val maxY = ((h * targetScale) - h) / 2f
+                                        val targetX = ((w / 2f - tapOffset.x) * (targetScale - 1f)).coerceIn(-maxX, maxX)
+                                        val targetY = ((h / 2f - tapOffset.y) * (targetScale - 1f)).coerceIn(-maxY, maxY)
+                                        if (motionLevel == AppMotionLevel.OFF) {
+                                            imgScaleAnim.snapTo(targetScale)
+                                            imgOffsetXAnim.snapTo(targetX)
+                                            imgOffsetYAnim.snapTo(targetY)
+                                        } else {
+                                            launch { imgScaleAnim.animateTo(targetScale, zoomSpring) }
+                                            launch { imgOffsetXAnim.animateTo(targetX, zoomSpring) }
+                                            launch { imgOffsetYAnim.animateTo(targetY, zoomSpring) }
+                                        }
+                                    }
                                 }
                             }
                         )
                     }
                     .pointerInput(entry.id) {
                         detectTransformGestures { _, pan, zoom, _ ->
-                            val nextScale = (imgScale * zoom).coerceIn(1f, 4f)
-                            imgScale = nextScale
-                            if (nextScale > 1.02f) {
-                                imgOffsetX += pan.x
-                                imgOffsetY += pan.y
-                            } else {
-                                imgOffsetX = 0f
-                                imgOffsetY = 0f
+                            val nextScale = (imgScaleAnim.value * zoom).coerceIn(1f, 4f)
+                            val w = viewportSize.width.toFloat().coerceAtLeast(1f)
+                            val h = viewportSize.height.toFloat().coerceAtLeast(1f)
+                            val maxX = ((w * nextScale) - w) / 2f
+                            val maxY = ((h * nextScale) - h) / 2f
+                            val nextX = if (nextScale > 1.02f) {
+                                (imgOffsetXAnim.value + pan.x).coerceIn(-maxX, maxX)
+                            } else 0f
+                            val nextY = if (nextScale > 1.02f) {
+                                (imgOffsetYAnim.value + pan.y).coerceIn(-maxY, maxY)
+                            } else 0f
+                            coroutineScope.launch {
+                                imgScaleAnim.snapTo(nextScale)
+                                imgOffsetXAnim.snapTo(nextX)
+                                imgOffsetYAnim.snapTo(nextY)
                             }
                         }
                     },
@@ -230,10 +280,11 @@ fun FullscreenMediaViewer(
                     modifier = Modifier
                         .fillMaxSize()
                         .graphicsLayer {
-                            scaleX = imgScale
-                            scaleY = imgScale
-                            translationX = imgOffsetX
-                            translationY = imgOffsetY
+                            val s = imgScaleAnim.value
+                            scaleX = s
+                            scaleY = s
+                            translationX = imgOffsetXAnim.value
+                            translationY = imgOffsetYAnim.value
                         }
                 )
             }
@@ -285,8 +336,16 @@ fun FullscreenMediaViewer(
                 // Centered Play/Pause Circle Button (matches Screenshot 2)
                 AnimatedVisibility(
                     visible = controlsVisible || !isVideoPlaying,
-                    enter = fadeIn(tween(170)),
-                    exit = fadeOut(tween(150))
+                    enter = fadeIn(tween(KgMotion.durationFor(motionLevel, 240), easing = KgMotion.Power3Out)) +
+                        scaleIn(
+                            initialScale = if (motionLevel == AppMotionLevel.OFF) 1f else 0.88f,
+                            animationSpec = tween(KgMotion.durationFor(motionLevel, 260), easing = KgMotion.ExpoOut)
+                        ),
+                    exit = fadeOut(tween(KgMotion.durationFor(motionLevel, 160), easing = KgMotion.Power2Out)) +
+                        scaleOut(
+                            targetScale = if (motionLevel == AppMotionLevel.OFF) 1f else 0.92f,
+                            animationSpec = tween(KgMotion.durationFor(motionLevel, 160), easing = KgMotion.Power2Out)
+                        )
                 ) {
                     Box(
                         modifier = Modifier
@@ -327,10 +386,10 @@ fun FullscreenMediaViewer(
         // ---- Top Overlay Bar (Back, Date + Time, Love, Info) ----
         AnimatedVisibility(
             visible = controlsVisible,
-            enter = fadeIn(tween(180, easing = FastOutSlowInEasing)) +
-                slideInVertically(tween(180)) { -it / 2 },
-            exit = fadeOut(tween(140, easing = FastOutSlowInEasing)) +
-                slideOutVertically(tween(140)) { -it / 2 },
+            enter = fadeIn(tween(KgMotion.durationFor(motionLevel, 260), easing = KgMotion.Power3Out)) +
+                slideInVertically(tween(KgMotion.durationFor(motionLevel, 280), easing = KgMotion.ExpoOut)) { -it / 2 },
+            exit = fadeOut(tween(KgMotion.durationFor(motionLevel, 170), easing = KgMotion.Power2Out)) +
+                slideOutVertically(tween(KgMotion.durationFor(motionLevel, 170), easing = KgMotion.Power2Out)) { -it / 2 },
             modifier = Modifier.align(Alignment.TopCenter)
         ) {
             Row(
@@ -399,10 +458,10 @@ fun FullscreenMediaViewer(
         // ---- Bottom Overlay Bar (+ Video Timeline when Video) ----
         AnimatedVisibility(
             visible = controlsVisible,
-            enter = fadeIn(tween(180, easing = FastOutSlowInEasing)) +
-                slideInVertically(tween(180)) { it / 2 },
-            exit = fadeOut(tween(140, easing = FastOutSlowInEasing)) +
-                slideOutVertically(tween(140)) { it / 2 },
+            enter = fadeIn(tween(KgMotion.durationFor(motionLevel, 260), easing = KgMotion.Power3Out)) +
+                slideInVertically(tween(KgMotion.durationFor(motionLevel, 280), easing = KgMotion.ExpoOut)) { it / 2 },
+            exit = fadeOut(tween(KgMotion.durationFor(motionLevel, 170), easing = KgMotion.Power2Out)) +
+                slideOutVertically(tween(KgMotion.durationFor(motionLevel, 170), easing = KgMotion.Power2Out)) { it / 2 },
             modifier = Modifier.align(Alignment.BottomCenter)
         ) {
             Column(
@@ -511,8 +570,8 @@ fun FullscreenMediaViewer(
         // Transparent dismiss layer + Floating "Lainnya" Card (exact style of Screenshot 3, ZERO background dimming!)
         AnimatedVisibility(
             visible = showMoreMenu && controlsVisible,
-            enter = fadeIn(tween(150, easing = FastOutSlowInEasing)),
-            exit = fadeOut(tween(120, easing = FastOutSlowInEasing)),
+            enter = fadeIn(tween(KgMotion.durationFor(motionLevel, 200), easing = KgMotion.Power3Out)),
+            exit = fadeOut(tween(KgMotion.durationFor(motionLevel, 140), easing = KgMotion.Power2Out)),
             modifier = Modifier.fillMaxSize()
         ) {
             Box(
@@ -533,6 +592,20 @@ fun FullscreenMediaViewer(
                         .padding(
                             end = 12.dp,
                             bottom = if (entry.isVideo && videoDurationMs > 0L) 126.dp else 74.dp
+                        )
+                        .animateEnterExit(
+                            enter = scaleIn(
+                                initialScale = if (motionLevel == AppMotionLevel.OFF) 1f else 0.90f,
+                                transformOrigin = TransformOrigin(0.92f, 0.95f),
+                                animationSpec = tween(KgMotion.durationFor(motionLevel, 260), easing = KgMotion.ExpoOut)
+                            ) + slideInVertically(
+                                animationSpec = tween(KgMotion.durationFor(motionLevel, 260), easing = KgMotion.ExpoOut)
+                            ) { it / 8 },
+                            exit = scaleOut(
+                                targetScale = if (motionLevel == AppMotionLevel.OFF) 1f else 0.94f,
+                                transformOrigin = TransformOrigin(0.92f, 0.95f),
+                                animationSpec = tween(KgMotion.durationFor(motionLevel, 140), easing = KgMotion.Power2Out)
+                            )
                         )
                         .widthIn(min = 216.dp, max = 252.dp)
                         .shadow(22.dp, cardShape, ambientColor = Color(0x66000000))

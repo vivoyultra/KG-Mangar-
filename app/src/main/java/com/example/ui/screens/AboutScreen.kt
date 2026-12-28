@@ -58,6 +58,7 @@ import com.example.ui.components.AppUpdateCard
 import com.example.ui.components.AppUpdateUiState
 import com.example.ui.components.GlassCard
 import com.example.ui.theme.LocalGlassTokens
+import com.example.ui.theme.gsapReveal
 
 @Composable
 fun AboutScreen(
@@ -70,6 +71,8 @@ fun AboutScreen(
     onAdminClick: () -> Unit,
     onDismissAdminDialog: () -> Unit,
     onFetchFromGithub: (String) -> Unit,
+    onInspectApkAndAi: (apkUrl: String, roughNotes: String) -> Unit,
+    onPolishChangelogWithAi: (versionName: String, versionCode: String, apkUrl: String, rawNotes: String) -> Unit,
     onPublishRelease: (versionName: String, versionCode: Int, changelog: String, apkUrl: String, releasePageUrl: String, fileName: String, sizeBytes: Long) -> Unit,
     onClearPublishedRelease: () -> Unit,
     onOpenAvailableUpdateDialog: () -> Unit,
@@ -92,20 +95,23 @@ fun AboutScreen(
                 Text(
                     text = stringResource(R.string.about_title),
                     style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold),
-                    color = tokens.textPrimary
+                    color = tokens.textPrimary,
+                    modifier = Modifier.gsapReveal(index = 0)
                 )
             }
 
             // Version & In-App Update Card (zero-link for users; shield unlocks Admin panel)
             item(key = "about_version_card") {
-                AppUpdateCard(
-                    versionName = versionName,
-                    isAdminSignedIn = isAdminSignedIn,
-                    updateState = updateState,
-                    onCheckClick = onCheckUpdateClick,
-                    onAdminClick = onAdminClick,
-                    onOpenAvailableUpdate = onOpenAvailableUpdateDialog
-                )
+                Box(modifier = Modifier.gsapReveal(index = 1)) {
+                    AppUpdateCard(
+                        versionName = versionName,
+                        isAdminSignedIn = isAdminSignedIn,
+                        updateState = updateState,
+                        onCheckClick = onCheckUpdateClick,
+                        onAdminClick = onAdminClick,
+                        onOpenAvailableUpdate = onOpenAvailableUpdateDialog
+                    )
+                }
             }
 
             // Taller Developer Hero Banner ("Kagoru Studio") with frame-0 video poster & seamless dark fade
@@ -120,6 +126,7 @@ fun AboutScreen(
                     modifier = Modifier
                         .fillMaxWidth()
                         .height(252.dp)
+                        .gsapReveal(index = 2, slideYDp = 22.dp, startScale = 0.96f, durationMs = 500)
                         .clip(RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp, bottomStart = 18.dp, bottomEnd = 18.dp))
                         .background(Color.Black)
                 ) {
@@ -182,25 +189,12 @@ fun AboutScreen(
                                 color = Color(0xFFE5ECFF)
                             )
                         }
-                        Box(
-                            modifier = Modifier
-                                .size(74.dp)
-                                .clip(CircleShape)
-                                .background(Color.Black)
-                                .border(1.dp, Color(0x99FFFFFF), CircleShape)
-                        ) {
-                            Image(
-                                painter = painterResource(id = R.drawable.kagoru_emblem),
-                                contentDescription = stringResource(R.string.cd_kagoru_emblem),
-                                contentScale = ContentScale.Crop,
-                                modifier = Modifier
-                                    .fillMaxSize()
-                                    .graphicsLayer {
-                                        scaleX = 1.02f
-                                        scaleY = 1.02f
-                                    }
-                            )
-                        }
+                        Image(
+                            painter = painterResource(id = R.drawable.kagoru_emblem),
+                            contentDescription = stringResource(R.string.cd_kagoru_emblem),
+                            contentScale = ContentScale.Fit,
+                            modifier = Modifier.size(94.dp)
+                        )
                     }
                 }
             }
@@ -213,14 +207,15 @@ fun AboutScreen(
                         fontFamily = FontFamily.SansSerif,
                         fontWeight = FontWeight.ExtraBold
                     ),
-                    color = tokens.textPrimary
+                    color = tokens.textPrimary,
+                    modifier = Modifier.gsapReveal(index = 3)
                 )
             }
             item(key = "about_desc_card") {
                 GlassCard(
                     shape = RoundedCornerShape(24.dp),
                     contentPadding = 20.dp,
-                    modifier = Modifier.fillMaxWidth()
+                    modifier = Modifier.fillMaxWidth().gsapReveal(index = 4)
                 ) {
                     Text(
                         text = stringResource(R.string.about_description_body),
@@ -246,6 +241,8 @@ fun AboutScreen(
                 feedbackMessage = updateState.adminFeedback,
                 feedbackIsError = updateState.adminFeedbackIsError,
                 onFetchFromGithub = onFetchFromGithub,
+                onInspectApkAndAi = onInspectApkAndAi,
+                onPolishChangelogWithAi = onPolishChangelogWithAi,
                 onPublish = onPublishRelease,
                 onClearRelease = onClearPublishedRelease,
                 onDismiss = onDismissAdminDialog

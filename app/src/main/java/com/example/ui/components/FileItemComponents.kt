@@ -1,9 +1,11 @@
 package com.example.ui.components
 
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -43,8 +45,10 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -59,6 +63,7 @@ import com.example.ui.theme.CatEmerald
 import com.example.ui.theme.CatPink
 import com.example.ui.theme.CatPurple
 import com.example.ui.theme.LocalGlassTokens
+import com.example.ui.theme.gsapPressScale
 import com.example.util.formatFileSize
 import com.example.util.formatShortDate
 import java.io.File
@@ -75,6 +80,7 @@ fun fileVisualFor(entry: FileEntry): Pair<ImageVector, Color> = when {
     else -> Icons.Rounded.InsertDriveFile to CatBlue
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun FileRowCard(
     entry: FileEntry,
@@ -86,23 +92,36 @@ fun FileRowCard(
     modifier: Modifier = Modifier
 ) {
     val tokens = LocalGlassTokens.current
+    val haptic = LocalHapticFeedback.current
     val (icon, tint) = remember(entry.isDirectory, entry.mimeType, entry.extension) { fileVisualFor(entry) }
     val context = LocalContext.current
     val borderColor = if (isSelected) tokens.accent else Color.Transparent
     val rowShape = remember { RoundedCornerShape(20.dp) }
     val thumbShape = remember { RoundedCornerShape(14.dp) }
+    val interactionSource = remember { MutableInteractionSource() }
 
     GlassCard(
         modifier = modifier
             .fillMaxWidth()
+            .gsapPressScale(interactionSource, pressedScale = 0.975f)
             .testTag("file_row_${entry.name}")
             .then(
                 if (isSelected) Modifier.border(BorderStroke(1.8.dp, borderColor), rowShape)
                 else Modifier
+            )
+            .clip(rowShape)
+            .combinedClickable(
+                interactionSource = interactionSource,
+                indication = ripple(color = tokens.accent.copy(alpha = 0.25f)),
+                onClick = onClick,
+                onLongClick = {
+                    haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                    onLongClick()
+                }
             ),
         shape = rowShape,
         contentPadding = 12.dp,
-        onClick = onClick
+        onClick = null
     ) {
         Row(
             modifier = Modifier.fillMaxWidth(),
@@ -186,31 +205,48 @@ fun FileRowCard(
     }
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun FileGridCard(
     entry: FileEntry,
     isSelected: Boolean,
     onClick: () -> Unit,
     onMoreClick: () -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    onLongClick: (() -> Unit)? = null
 ) {
     val tokens = LocalGlassTokens.current
+    val haptic = LocalHapticFeedback.current
     val (icon, tint) = remember(entry.isDirectory, entry.mimeType, entry.extension) { fileVisualFor(entry) }
     val context = LocalContext.current
     val cardShape = remember { RoundedCornerShape(20.dp) }
     val thumbShape = remember { RoundedCornerShape(14.dp) }
+    val interactionSource = remember { MutableInteractionSource() }
 
     GlassCard(
         modifier = modifier
             .fillMaxWidth()
+            .gsapPressScale(interactionSource, pressedScale = 0.965f)
             .testTag("file_grid_${entry.name}")
             .then(
                 if (isSelected) Modifier.border(BorderStroke(1.8.dp, tokens.accent), cardShape)
                 else Modifier
+            )
+            .clip(cardShape)
+            .combinedClickable(
+                interactionSource = interactionSource,
+                indication = ripple(color = tokens.accent.copy(alpha = 0.25f)),
+                onClick = onClick,
+                onLongClick = onLongClick?.let { cb ->
+                    {
+                        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                        cb()
+                    }
+                }
             ),
         shape = cardShape,
         contentPadding = 10.dp,
-        onClick = onClick
+        onClick = null
     ) {
         Column(
             modifier = Modifier.fillMaxWidth(),

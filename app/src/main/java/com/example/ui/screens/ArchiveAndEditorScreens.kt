@@ -28,7 +28,7 @@ import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -99,6 +99,8 @@ import com.example.ui.theme.CatBlue
 import com.example.ui.theme.CatEmerald
 import com.example.ui.theme.CatRed
 import com.example.ui.theme.LocalGlassTokens
+import com.example.ui.theme.gsapReveal
+import com.example.ui.theme.gsapScrollReveal
 import com.example.util.formatFileSize
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -193,6 +195,7 @@ fun ArchiveBrowserScreen(
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(horizontal = 20.dp, vertical = 6.dp)
+                    .gsapReveal(index = 0)
             ) {
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
@@ -318,7 +321,7 @@ fun ArchiveBrowserScreen(
                         verticalArrangement = Arrangement.spacedBy(8.dp),
                         modifier = Modifier.fillMaxSize()
                     ) {
-                        items(items, key = { it.path }) { item ->
+                        itemsIndexed(items, key = { _, it -> it.path }) { idx, item ->
                             val checked = item.path in selectedPaths
                             GlassCard(
                                 shape = RoundedCornerShape(18.dp),
@@ -326,7 +329,7 @@ fun ArchiveBrowserScreen(
                                 onClick = {
                                     selectedPaths = if (checked) selectedPaths - item.path else selectedPaths + item.path
                                 },
-                                modifier = Modifier.fillMaxWidth()
+                                modifier = Modifier.fillMaxWidth().gsapScrollReveal(index = idx)
                             ) {
                                 Row(verticalAlignment = Alignment.CenterVertically) {
                                     Checkbox(
@@ -490,7 +493,8 @@ fun MediaEditorScreen(
                 modifier = Modifier
                     .weight(1f)
                     .fillMaxWidth()
-                    .padding(20.dp),
+                    .padding(20.dp)
+                    .gsapReveal(index = 0, startScale = 0.95f),
                 contentAlignment = Alignment.Center
             ) {
                 val bmp = sourceBitmap
@@ -528,6 +532,7 @@ fun MediaEditorScreen(
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
+                    .gsapReveal(index = 1, slideYDp = 22.dp)
                     .background(Color(0xE6111624))
                     .padding(horizontal = 16.dp, vertical = 14.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp)
@@ -657,7 +662,7 @@ fun MediaEditorScreen(
             }
 
             Box(
-                modifier = Modifier.weight(1f).fillMaxWidth(),
+                modifier = Modifier.weight(1f).fillMaxWidth().gsapReveal(index = 0, startScale = 0.95f),
                 contentAlignment = Alignment.Center
             ) {
                 AndroidView(
@@ -682,6 +687,7 @@ fun MediaEditorScreen(
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
+                    .gsapReveal(index = 1, slideYDp = 22.dp)
                     .background(Color(0xE6111624))
                     .padding(16.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp)
@@ -857,11 +863,12 @@ fun FolderPickerDialog(
                         )
                     }
                 } else {
-                    items(subFolders, key = { it.absolutePath }) { dir ->
+                    itemsIndexed(subFolders, key = { _, it -> it.absolutePath }) { idx, dir ->
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .heightIn(min = 48.dp)
+                                .gsapScrollReveal(index = idx, slideYDp = 8.dp)
                                 .clip(RoundedCornerShape(12.dp))
                                 .clickable { currentDir = dir }
                                 .padding(horizontal = 8.dp, vertical = 10.dp),

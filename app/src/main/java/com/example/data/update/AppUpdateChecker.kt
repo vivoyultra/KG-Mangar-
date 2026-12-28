@@ -7,7 +7,10 @@ import android.os.Build
 import android.provider.Settings
 import androidx.compose.runtime.Immutable
 import androidx.core.content.FileProvider
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
 import java.io.BufferedInputStream
@@ -15,6 +18,7 @@ import java.io.File
 import java.io.FileOutputStream
 import java.net.HttpURLConnection
 import java.net.URL
+import java.net.URLDecoder
 
 @Immutable
 data class UpdateReleaseInfo(
@@ -26,6 +30,21 @@ data class UpdateReleaseInfo(
     val apkFileName: String,
     val apkSizeBytes: Long,
     val isNewer: Boolean
+)
+
+@Immutable
+data class ApkInspectResult(
+    val versionName: String,
+    val versionCode: Int,
+    val packageName: String,
+    val appLabel: String,
+    val fileName: String,
+    val sizeBytes: Long,
+    val releaseNotesHint: String,
+    val readFromManifest: Boolean,
+    val resolvedUrl: String,
+    val releasePageUrl: String?,
+    val note: String? = null
 )
 
 sealed interface UpdateCheckResult {
@@ -210,6 +229,263 @@ object AppUpdateChecker {
         } finally {
             runCatching { conn?.disconnect() }
         }
+    }
+
+    /**
+     * Inspects an HTTPS APK URL by downloading it temporarily to read real manifest metadata
+     * (versionName, versionCode, packageName, appLabel) via PackageManager.getPackageArchiveInfo.
+     * For GitHub Release asset links, also fetches raw release body text as AI context.
+     * Falls back cleanly to filename/URL version parsing if the server blocks direct download
+     * or serves an HTML landing page.
+     */
+    suspend fun inspectApkUrl(
+        context: Context,
+        rawApkUrl: String
+    ): Result<ApkInspectResult> = withContext(Dispatchers.IO) {
+        val trimmed = rawApkUrl.trim()
+        if (trimmed.isEmpty()) {
+            return@withContext Result.failure(IllegalArgumentException("Masukkan link unduhan APK (HTTPS) terlebih dahulu."))
+        }
+        val withScheme = if (trimmed.startsWith("http://", ignoreCase = true) ||
+            trimmed.startsWith("https://", ignoreCase = true)
+        ) {
+            trimmed
+        } else {
+            "https://$trimmed"
+        }
+        val parsedUri = runCatching { Uri.parse(withScheme) }.getOrNull()
+            ?: return@withContext Result.failure(IllegalArgumentException("Format tautan APK tidak valid."))
+        if (!parsedUri.scheme.equals("https", ignoreCase = true) || parsedUri.host.isNullOrBlank()) {
+            return@withContext Result.failure(IllegalArgumentException("Link unduhan APK harus menggunakan HTTPS yang valid."))
+        }
+
+        // Optional GitHub release asset metadata lookup (best-effort)
+        val ghHint = fetchGithubAssetReleaseHint(parsedUri)
+        val fallbackFileName = extractFileNameFromUrl(withScheme)
+        val urlVersionFallback = extractVersionFromText(withScheme)
+
+        val tmpFile = File(context.cacheDir, "inspect_tmp_${System.currentTimeMillis()}.apk")
+        var conn: HttpURLConnection? = null
+        try {
+            conn = openHttpsWithRedirects(withScheme, accept = "application/vnd.android.package-archive, */*")
+            val status = conn.responseCode
+            val resolvedUrl = conn.url?.toString()?.takeIf { it.startsWith("https://", ignoreCase = true) } ?: withScheme
+            val headerFileName = extractFileNameFromContentDisposition(conn.getHeaderField("Content-Disposition"))
+            val fileName = headerFileName
+                ?.takeIf { it.isNotBlank() }
+                ?: fallbackFileName.ifBlank { "update.apk" }
+            val contentLength = conn.contentLengthLong.coerceAtLeast(0L)
+
+            if (status !in 200..299) {
+                if (status == 404) {
+                    return@withContext Result.failure(
+                        IllegalStateException("File APK tidak ditemukan di server (404). Periksa kembali tautan HTTPS.")
+                    )
+                }
+                val partialVersion = ghHint.tagVersion.ifBlank { urlVersionFallback }
+                return@withContext Result.success(
+                    ApkInspectResult(
+                        versionName = partialVersion,
+                        versionCode = 0,
+                        packageName = "",
+                        appLabel = "",
+                        fileName = fileName,
+                        sizeBytes = contentLength,
+                        releaseNotesHint = ghHint.notesBody,
+                        readFromManifest = false,
+                        resolvedUrl = resolvedUrl,
+                        releasePageUrl = ghHint.htmlUrl ?: withScheme,
+                        note = "Server menolak akses langsung ($status), versi diperkirakan dari tautan."
+                    )
+                )
+            }
+
+            var downloaded = 0L
+            BufferedInputStream(conn.inputStream).use { input ->
+                FileOutputStream(tmpFile).use { output ->
+                    val buffer = ByteArray(16 * 1024)
+                    while (true) {
+                        currentCoroutineContext().ensureActive()
+                        val read = input.read(buffer)
+                        if (read <= 0) break
+                        downloaded += read
+                        if (downloaded > MAX_APK_BYTES) {
+                            throw IllegalStateException("Ukuran file melebihi batas aman (250 MB).")
+                        }
+                        output.write(buffer, 0, read)
+                    }
+                    output.flush()
+                }
+            }
+
+            val actualSize = if (downloaded > 0L) downloaded else contentLength
+            if (!isValidApkHeader(tmpFile)) {
+                val partialVersion = ghHint.tagVersion.ifBlank {
+                    extractVersionFromText(fileName).ifBlank { urlVersionFallback }
+                }
+                return@withContext Result.success(
+                    ApkInspectResult(
+                        versionName = partialVersion,
+                        versionCode = 0,
+                        packageName = "",
+                        appLabel = "",
+                        fileName = fileName,
+                        sizeBytes = actualSize,
+                        releaseNotesHint = ghHint.notesBody,
+                        readFromManifest = false,
+                        resolvedUrl = resolvedUrl,
+                        releasePageUrl = ghHint.htmlUrl ?: withScheme,
+                        note = "Tautan mengarah ke halaman web/non-APK, manifest tidak dapat dibaca langsung."
+                    )
+                )
+            }
+
+            val pm = context.packageManager
+            val pkgInfo = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                pm.getPackageArchiveInfo(
+                    tmpFile.absolutePath,
+                    android.content.pm.PackageManager.PackageInfoFlags.of(0)
+                )
+            } else {
+                @Suppress("DEPRECATION")
+                pm.getPackageArchiveInfo(tmpFile.absolutePath, 0)
+            }
+
+            if (pkgInfo != null) {
+                val appInfo = pkgInfo.applicationInfo
+                val appLabel = if (appInfo != null) {
+                    appInfo.sourceDir = tmpFile.absolutePath
+                    appInfo.publicSourceDir = tmpFile.absolutePath
+                    runCatching { appInfo.loadLabel(pm).toString() }.getOrDefault("")
+                } else {
+                    ""
+                }
+                val versionName = pkgInfo.versionName?.trim().orEmpty()
+                val versionCode = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                    pkgInfo.longVersionCode.toInt()
+                } else {
+                    @Suppress("DEPRECATION")
+                    pkgInfo.versionCode
+                }
+                return@withContext Result.success(
+                    ApkInspectResult(
+                        versionName = versionName.ifBlank { ghHint.tagVersion.ifBlank { extractVersionFromText(fileName) } },
+                        versionCode = versionCode,
+                        packageName = pkgInfo.packageName.orEmpty(),
+                        appLabel = appLabel,
+                        fileName = fileName,
+                        sizeBytes = actualSize,
+                        releaseNotesHint = ghHint.notesBody,
+                        readFromManifest = versionName.isNotBlank() || versionCode > 0,
+                        resolvedUrl = resolvedUrl,
+                        releasePageUrl = ghHint.htmlUrl ?: withScheme,
+                        note = null
+                    )
+                )
+            }
+
+            val fallbackVer = ghHint.tagVersion.ifBlank {
+                extractVersionFromText(fileName).ifBlank { urlVersionFallback }
+            }
+            Result.success(
+                ApkInspectResult(
+                    versionName = fallbackVer,
+                    versionCode = 0,
+                    packageName = "",
+                    appLabel = "",
+                    fileName = fileName,
+                    sizeBytes = actualSize,
+                    releaseNotesHint = ghHint.notesBody,
+                    readFromManifest = false,
+                    resolvedUrl = resolvedUrl,
+                    releasePageUrl = ghHint.htmlUrl ?: withScheme,
+                    note = "File APK terunduh, tetapi info manifest tidak dapat dibaca."
+                )
+            )
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: java.net.UnknownHostException) {
+            Result.failure(Exception("Tidak ada koneksi internet atau domain tautan tidak ditemukan."))
+        } catch (_: java.net.SocketTimeoutException) {
+            Result.failure(Exception("Waktu tunggu habis saat membaca tautan APK."))
+        } catch (t: Throwable) {
+            Result.failure(Exception(t.localizedMessage ?: "Gagal membaca metadata APK dari tautan HTTPS."))
+        } finally {
+            runCatching { conn?.disconnect() }
+            runCatching { tmpFile.delete() }
+        }
+    }
+
+    private data class GithubAssetHint(
+        val tagVersion: String = "",
+        val notesBody: String = "",
+        val htmlUrl: String? = null
+    )
+
+    private fun fetchGithubAssetReleaseHint(uri: Uri): GithubAssetHint {
+        val host = uri.host?.lowercase() ?: return GithubAssetHint()
+        if (host != "github.com" && host != "www.github.com") return GithubAssetHint()
+        val segs = uri.pathSegments.filter { it.isNotBlank() }
+        // Pattern: /<owner>/<repo>/releases/download/<tag>/<asset>
+        if (segs.size < 6 || segs[2] != "releases" || segs[3] != "download") return GithubAssetHint()
+        val owner = segs[0]
+        val repo = segs[1].removeSuffix(".git")
+        val tag = segs[4]
+        val tagVersion = extractVersionFromText(tag)
+        var conn: HttpURLConnection? = null
+        return try {
+            val apiUrl = "https://api.github.com/repos/$owner/$repo/releases/tags/${Uri.encode(tag)}"
+            conn = openHttpsWithRedirects(apiUrl, accept = "application/vnd.github+json")
+            if (conn.responseCode !in 200..299) {
+                return GithubAssetHint(tagVersion = tagVersion)
+            }
+            val body = conn.inputStream.use { stream ->
+                val out = StringBuilder()
+                val buf = ByteArray(4096)
+                var total = 0
+                while (true) {
+                    val read = stream.read(buf)
+                    if (read <= 0) break
+                    total += read
+                    if (total > MAX_JSON_BYTES) break
+                    out.append(String(buf, 0, read, Charsets.UTF_8))
+                }
+                out.toString()
+            }
+            val json = JSONObject(body)
+            val notes = json.optString("body").trim()
+            val html = json.optString("html_url").takeIf { it.startsWith("https://", ignoreCase = true) }
+            GithubAssetHint(
+                tagVersion = extractVersionFromText(json.optString("tag_name")).ifBlank { tagVersion },
+                notesBody = notes,
+                htmlUrl = html
+            )
+        } catch (_: Throwable) {
+            GithubAssetHint(tagVersion = tagVersion)
+        } finally {
+            runCatching { conn?.disconnect() }
+        }
+    }
+
+    private fun extractFileNameFromContentDisposition(header: String?): String? {
+        if (header.isNullOrBlank()) return null
+        val utf8Match = Regex("""filename\*\s*=\s*UTF-8''([^;\r\n]+)""", RegexOption.IGNORE_CASE).find(header)
+        if (utf8Match != null) {
+            return runCatching { URLDecoder.decode(utf8Match.groupValues[1].trim(), "UTF-8") }.getOrNull()
+        }
+        val plainMatch = Regex("""filename\s*=\s*"?([^";\r\n]+)"?""", RegexOption.IGNORE_CASE).find(header)
+        return plainMatch?.groupValues?.getOrNull(1)?.trim()
+    }
+
+    private fun extractFileNameFromUrl(url: String): String {
+        val clean = url.substringBefore('?').substringBefore('#')
+        val segment = clean.substringAfterLast('/').trim()
+        return runCatching { URLDecoder.decode(segment, "UTF-8") }.getOrDefault(segment)
+    }
+
+    private fun extractVersionFromText(text: String): String {
+        val match = Regex("""(?:^|[^0-9a-zA-Z])v?(\d+\.\d+(?:\.\d+)*)""").find(text)
+        return match?.groupValues?.getOrNull(1).orEmpty()
     }
 
     /**

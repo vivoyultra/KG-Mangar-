@@ -66,6 +66,16 @@ enum class AppFontStyle(val key: String, val label: String, val subtitle: String
     }
 }
 
+enum class AppMotionLevel(val key: String, val label: String, val subtitle: String) {
+    LUXURY("luxury", "Mewah", "GSAP Power & Expo penuh dengan scroll reveal"),
+    SMOOTH("smooth", "Halus", "Lebih ringkas, cepat, dan hemat baterai"),
+    OFF("off", "Mati", "Perpindahan instan tanpa animasi");
+
+    companion object {
+        fun fromKey(key: String?): AppMotionLevel = entries.find { it.key == key } ?: LUXURY
+    }
+}
+
 enum class PendingClipboardMode {
     COPY, MOVE
 }
@@ -162,6 +172,7 @@ data class AppPreferences(
     val enableGlassBlur: Boolean = true,
     val enableSlidingCapsule: Boolean = true,
     val fontStyle: AppFontStyle = AppFontStyle.DEFAULT,
+    val motionLevel: AppMotionLevel = AppMotionLevel.LUXURY,
     val safTreeUris: Set<String> = emptySet(),
     val favoriteTrackIds: Set<String> = emptySet(),
     val favoriteMediaIds: Set<String> = emptySet(),

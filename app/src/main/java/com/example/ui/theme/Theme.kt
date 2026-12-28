@@ -14,6 +14,7 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
 import com.example.data.model.AppFontStyle
+import com.example.data.model.AppMotionLevel
 
 @Immutable
 data class GlassTokens(
@@ -132,6 +133,7 @@ fun KgManagerTheme(
     darkTheme: Boolean,
     enableGlassBlur: Boolean,
     fontStyle: AppFontStyle,
+    motionLevel: AppMotionLevel = AppMotionLevel.LUXURY,
     content: @Composable () -> Unit
 ) {
     val colorScheme = if (darkTheme) KgDarkColorScheme else KgLightColorScheme
@@ -148,7 +150,10 @@ fun KgManagerTheme(
     }
     val typography = remember(fontStyle) { buildKgTypography(fontStyle) }
 
-    CompositionLocalProvider(LocalGlassTokens provides glassTokens) {
+    CompositionLocalProvider(
+        LocalGlassTokens provides glassTokens,
+        LocalMotionLevel provides motionLevel
+    ) {
         MaterialTheme(
             colorScheme = colorScheme,
             typography = typography,

@@ -15,12 +15,17 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedContent
-import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
+import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.togetherWith
+import com.example.data.model.AppMotionLevel
+import com.example.ui.theme.KgMotion
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -53,7 +58,9 @@ import com.example.data.model.FileCategory
 import com.example.data.model.NavTab
 import com.example.data.model.OverlayScreen
 import com.example.data.model.PendingClipboardMode
+import com.example.data.ai.configureAppCheck
 import com.example.data.repository.MediaAndArchiveEngine
+import com.example.ui.components.FileMenuActions
 import com.example.ui.components.FloatingGlassNavBar
 import com.example.ui.components.FloatingMusicPlayerBar
 import com.example.ui.components.FullMusicPlayerDialog
@@ -87,6 +94,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        configureAppCheck(this, intent)
         enableEdgeToEdge()
         if (savedInstanceState == null) {
             pendingIntentFlow.value = intent
@@ -249,7 +257,8 @@ private fun KgManagerRoot(
     KgManagerTheme(
         darkTheme = effectiveDarkMode,
         enableGlassBlur = prefs.enableGlassBlur,
-        fontStyle = prefs.fontStyle
+        fontStyle = prefs.fontStyle,
+        motionLevel = prefs.motionLevel
     ) {
         LiquidGlassBackground {
             Column(
@@ -268,12 +277,20 @@ private fun KgManagerRoot(
 
                 Box(modifier = Modifier.weight(1f)) {
                     if (activeOverlay != null) {
+                        val inMs = KgMotion.durationFor(prefs.motionLevel, 340)
+                        val outMs = KgMotion.durationFor(prefs.motionLevel, 170)
                         AnimatedContent(
                             targetState = activeOverlay,
                             transitionSpec = {
-                                (fadeIn(tween(180, easing = FastOutSlowInEasing)) +
-                                    slideInVertically(tween(180, easing = FastOutSlowInEasing)) { it / 36 }) togetherWith
-                                    fadeOut(tween(90, easing = FastOutSlowInEasing))
+                                if (prefs.motionLevel == AppMotionLevel.OFF) {
+                                    fadeIn(tween(0)) togetherWith fadeOut(tween(0))
+                                } else {
+                                    (fadeIn(tween(inMs, easing = KgMotion.ExpoOut)) +
+                                        slideInVertically(tween(inMs, easing = KgMotion.ExpoOut)) { it / 22 } +
+                                        scaleIn(tween(inMs, easing = KgMotion.ExpoOut), initialScale = 0.968f)) togetherWith
+                                        (fadeOut(tween(outMs, easing = KgMotion.Power3Out)) +
+                                            scaleOut(tween(outMs, easing = KgMotion.Power3Out), targetScale = 0.98f))
+                                }
                             },
                             label = "overlay_transition"
                         ) { screen ->
@@ -285,13 +302,22 @@ private fun KgManagerRoot(
                             )
                         }
                     } else {
-                        // Crisp, fast, non-fighting tab transition tuned for locked 60fps
+                        val tabInMs = KgMotion.durationFor(prefs.motionLevel, 320)
+                        val tabOutMs = KgMotion.durationFor(prefs.motionLevel, 150)
+                        // GSAP Expo/Power directional tab transition
                         AnimatedContent(
                             targetState = currentTab,
                             transitionSpec = {
-                                (fadeIn(tween(165, easing = FastOutSlowInEasing)) +
-                                    slideInVertically(tween(165, easing = FastOutSlowInEasing)) { it / 48 }) togetherWith
-                                    fadeOut(tween(80, easing = FastOutSlowInEasing))
+                                if (prefs.motionLevel == AppMotionLevel.OFF) {
+                                    fadeIn(tween(0)) togetherWith fadeOut(tween(0))
+                                } else {
+                                    val dir = if (targetState.ordinal >= initialState.ordinal) 1 else -1
+                                    (fadeIn(tween(tabInMs, easing = KgMotion.ExpoOut)) +
+                                        slideInHorizontally(tween(tabInMs, easing = KgMotion.ExpoOut)) { (it / 24) * dir } +
+                                        scaleIn(tween(tabInMs, easing = KgMotion.ExpoOut), initialScale = 0.982f)) togetherWith
+                                        (fadeOut(tween(tabOutMs, easing = KgMotion.Power3Out)) +
+                                            slideOutHorizontally(tween(tabOutMs, easing = KgMotion.Power3Out)) { -(it / 36) * dir })
+                                }
                             },
                             label = "tab_transition"
                         ) { tab ->
@@ -453,10 +479,27 @@ private fun FilesTabHost(
         onTrashEntries = vm::moveToTrash,
         onSafeVaultEntries = vm::moveToSafeVault,
         onZipEntries = vm::zipSelectedEntries,
-        onExtractArchive = vm::extractArchive,
         onShareEntries = vm::shareEntries,
-        onOpenWithSystem = vm::openWithSystem,
-        onOpenServerSheet = { vm.setShowServerSheet(true) }
+        onOpenServerSheet = { vm.setShowServerSheet(true) },
+        fileMenuActions = remember(vm) {
+            FileMenuActions(
+                primaryStorageRoot = vm.primaryStorageRoot(),
+                onInstallApk = vm::installApk,
+                onViewArchive = vm::viewArchiveContents,
+                onExtractHere = vm::extractArchiveHere,
+                onExtractToSubfolder = vm::extractArchiveToSubfolder,
+                onExtractToFolder = vm::extractArchiveToFolder,
+                onTestArchive = vm::testArchive,
+                onQuickZip = vm::compressEntryQuickZip,
+                onCustomZip = { entry, zipName -> vm.zipSelectedEntries(listOf(entry), zipName) },
+                onRename = vm::renameEntry,
+                onDeleteToTrash = { vm.moveToTrash(listOf(it)) },
+                onShare = { vm.shareEntries(listOf(it)) },
+                onStageCopy = { vm.stageClipboard(listOf(it), PendingClipboardMode.COPY) },
+                onStageCut = { vm.stageClipboard(listOf(it), PendingClipboardMode.MOVE) },
+                onToggleSelect = vm::toggleSelection
+            )
+        }
     )
 }
 
@@ -482,6 +525,7 @@ private fun SettingsTabHost(
         onToggleGlassBlur = vm::setGlassBlur,
         onToggleSlidingCapsule = vm::setSlidingCapsule,
         onSelectFontStyle = vm::setFontStyle,
+        onSelectMotionLevel = vm::setMotionLevel,
         onRequestAllFilesAccess = requestAllFilesAccess,
         onOpenServerSheet = { vm.setShowServerSheet(true) },
         onOpenSafeFolder = { vm.pushOverlay(OverlayScreen.SafeFolder) }
@@ -507,6 +551,8 @@ private fun AboutTabHost(
         onAdminClick = { vm.openAdminReleasePanel(activity) },
         onDismissAdminDialog = vm::dismissAdminDialog,
         onFetchFromGithub = vm::fetchAdminDraftFromGithub,
+        onInspectApkAndAi = vm::inspectApkAndGenerateDraft,
+        onPolishChangelogWithAi = vm::polishChangelogWithAi,
         onPublishRelease = vm::publishAdminRelease,
         onClearPublishedRelease = vm::clearPublishedRelease,
         onOpenAvailableUpdateDialog = vm::openAvailableUpdateDialog
@@ -549,6 +595,24 @@ private fun ActiveOverlayHost(
             val categoryFiles by vm.categoryFiles.collectAsStateWithLifecycle()
             val categorySortMode by vm.categorySortMode.collectAsStateWithLifecycle()
             val isCategoryLoading by vm.isCategoryLoading.collectAsStateWithLifecycle()
+            val pickerActions = remember(vm) {
+                FileMenuActions(
+                    primaryStorageRoot = vm.primaryStorageRoot(),
+                    onInstallApk = vm::installApk,
+                    onViewArchive = vm::viewArchiveContents,
+                    onExtractHere = vm::extractArchiveHere,
+                    onExtractToSubfolder = vm::extractArchiveToSubfolder,
+                    onExtractToFolder = vm::extractArchiveToFolder,
+                    onTestArchive = vm::testArchive,
+                    onQuickZip = vm::compressEntryQuickZip,
+                    onCustomZip = { entry, zipName -> vm.zipSelectedEntries(listOf(entry), zipName) },
+                    onRename = vm::renameEntry,
+                    onDeleteToTrash = { vm.moveToTrash(listOf(it)) },
+                    onShare = { vm.shareEntries(listOf(it)) },
+                    onCopyToFolder = vm::copyEntryToFolder,
+                    onMoveToFolder = vm::moveEntryToFolder
+                )
+            }
             CategoryBrowserScreen(
                 category = screen.category,
                 files = categoryFiles,
@@ -562,14 +626,10 @@ private fun ActiveOverlayHost(
                 onEntryClick = { entry ->
                     when {
                         entry.isAudio -> vm.playMusic(entry, categoryFiles)
-                        MediaAndArchiveEngine.isArchiveFile(entry.name, entry.mimeType) -> {
-                            vm.pushOverlay(OverlayScreen.ArchiveBrowser(entry, autoExtract = false))
-                        }
                         else -> vm.pushOverlay(OverlayScreen.Preview(entry))
                     }
                 },
-                onMoveToTrash = { vm.moveToTrash(listOf(it)) },
-                onShare = { vm.shareEntries(listOf(it)) }
+                fileMenuActions = pickerActions
             )
         }
         OverlayScreen.Share -> {
@@ -647,6 +707,24 @@ private fun ActiveOverlayHost(
             val searchResults by vm.searchResults.collectAsStateWithLifecycle()
             val isSearching by vm.isSearching.collectAsStateWithLifecycle()
             val hasAllFilesAccess by vm.hasAllFilesAccess.collectAsStateWithLifecycle()
+            val searchMenuActions = remember(vm) {
+                FileMenuActions(
+                    primaryStorageRoot = vm.primaryStorageRoot(),
+                    onInstallApk = vm::installApk,
+                    onViewArchive = vm::viewArchiveContents,
+                    onExtractHere = vm::extractArchiveHere,
+                    onExtractToSubfolder = vm::extractArchiveToSubfolder,
+                    onExtractToFolder = vm::extractArchiveToFolder,
+                    onTestArchive = vm::testArchive,
+                    onQuickZip = vm::compressEntryQuickZip,
+                    onCustomZip = { entry, zipName -> vm.zipSelectedEntries(listOf(entry), zipName) },
+                    onRename = vm::renameEntry,
+                    onDeleteToTrash = { vm.moveToTrash(listOf(it)) },
+                    onShare = { vm.shareEntries(listOf(it)) },
+                    onCopyToFolder = vm::copyEntryToFolder,
+                    onMoveToFolder = vm::moveEntryToFolder
+                )
+            }
             SearchScreen(
                 query = searchQuery,
                 results = searchResults,
@@ -661,13 +739,10 @@ private fun ActiveOverlayHost(
                             vm.openLocalDirectory(entry.path)
                         }
                         entry.isAudio -> vm.playMusic(entry, searchResults)
-                        MediaAndArchiveEngine.isArchiveFile(entry.name, entry.mimeType) -> {
-                            vm.pushOverlay(OverlayScreen.ArchiveBrowser(entry, autoExtract = false))
-                        }
                         else -> vm.pushOverlay(OverlayScreen.Preview(entry))
                     }
                 },
-                onMoveToTrash = { vm.moveToTrash(listOf(it)) }
+                fileMenuActions = searchMenuActions
             )
         }
         is OverlayScreen.Preview -> {

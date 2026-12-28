@@ -11,11 +11,13 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.BuildConfig
 import com.example.KgManagerApp
+import com.example.data.ai.ReleaseNotesAiGenerator
 import com.example.data.local.SafeVaultItemEntity
 import com.example.data.local.TrashItemEntity
 import com.example.data.media.MusicPlaybackService
 import com.example.data.media.MusicPlayerState
 import com.example.data.model.AppFontStyle
+import com.example.data.model.AppMotionLevel
 import com.example.data.model.AppPreferences
 import com.example.data.model.AppThemeMode
 import com.example.data.model.CategorySortMode
@@ -31,6 +33,7 @@ import com.example.data.model.ServerStatus
 import com.example.data.model.SortDirection
 import com.example.data.model.SortOption
 import com.example.data.model.StorageInfo
+import com.example.data.repository.ArchiveTestResult
 import com.example.data.repository.BackupUiState
 import com.example.data.repository.MediaAndArchiveEngine
 import com.example.data.repository.ScannerAndArchiveHelper
@@ -335,6 +338,10 @@ class KgManagerViewModel(application: Application) : AndroidViewModel(applicatio
 
     fun setFontStyle(style: AppFontStyle) = viewModelScope.launch {
         prefsRepo.setFontStyle(style)
+    }
+
+    fun setMotionLevel(level: AppMotionLevel) = viewModelScope.launch {
+        prefsRepo.setMotionLevel(level)
     }
 
     // Explorer navigation
@@ -684,11 +691,21 @@ class KgManagerViewModel(application: Application) : AndroidViewModel(applicatio
             .onSuccess { _messages.tryEmit("'${item.displayName}' dihapus") }
     }
 
-    fun zipSelectedEntries(entries: List<FileEntry>, zipName: String) {
-        val targetDir = if (!_explorer.value.isSafMode && _explorer.value.currentPath != null) {
-            File(_explorer.value.currentPath!!)
-        } else {
-            File(storageRepo.getPrimaryStorageRoot(), Environment.DIRECTORY_DOWNLOADS).apply { mkdirs() }
+    fun zipSelectedEntries(
+        entries: List<FileEntry>,
+        zipName: String,
+        targetDirOverride: File? = null
+    ) {
+        val targetDir = targetDirOverride ?: run {
+            val first = entries.firstOrNull()
+            when {
+                first != null && !first.isSaf && !first.path.startsWith("content://") ->
+                    MediaAndArchiveEngine.parentExtractFolder(first, storageRepo.getPrimaryStorageRoot())
+                !_explorer.value.isSafMode && _explorer.value.currentPath != null ->
+                    File(_explorer.value.currentPath!!)
+                else ->
+                    File(storageRepo.getPrimaryStorageRoot(), Environment.DIRECTORY_DOWNLOADS).apply { mkdirs() }
+            }
         }
         val cleanName = if (zipName.endsWith(".zip", ignoreCase = true)) zipName else "$zipName.zip"
         viewModelScope.launch {
@@ -700,25 +717,102 @@ class KgManagerViewModel(application: Application) : AndroidViewModel(applicatio
                 _explorer.value = _explorer.value.copy(selectedIds = emptySet())
                 _messages.tryEmit("Arsip '$cleanName' selesai dibuat")
                 reloadCurrentDirectory()
+                refreshActiveCategoryIfAny()
             }.onFailure {
                 _messages.tryEmit(it.localizedMessage ?: "Gagal mengompres arsip")
             }
         }
     }
 
+    fun compressEntryQuickZip(entry: FileEntry) {
+        val baseName = if (entry.isDirectory) entry.name else entry.name.substringBeforeLast('.').ifBlank { entry.name }
+        val targetDir = MediaAndArchiveEngine.parentExtractFolder(entry, storageRepo.getPrimaryStorageRoot())
+        zipSelectedEntries(listOf(entry), "$baseName.zip", targetDirOverride = targetDir)
+    }
+
     fun extractArchive(entry: FileEntry) {
-        val baseDir = if (!entry.isSaf) File(entry.path).parentFile else null
-        val targetRoot = baseDir ?: File(storageRepo.getPrimaryStorageRoot(), Environment.DIRECTORY_DOWNLOADS)
-        val extractDir = File(targetRoot, entry.name.substringBeforeLast('.'))
+        extractArchiveToSubfolder(entry)
+    }
+
+    fun extractArchiveHere(entry: FileEntry) {
+        val targetDir = MediaAndArchiveEngine.parentExtractFolder(entry, storageRepo.getPrimaryStorageRoot())
+        runExtract(entry, targetDir, "Berhasil diekstrak di folder '${targetDir.name}'")
+    }
+
+    fun extractArchiveToSubfolder(entry: FileEntry) {
+        val targetDir = MediaAndArchiveEngine.defaultExtractFolder(entry, storageRepo.getPrimaryStorageRoot())
+        runExtract(entry, targetDir, "Berhasil diekstrak ke '${targetDir.name}/'")
+    }
+
+    fun extractArchiveToFolder(entry: FileEntry, targetDir: File) {
+        runExtract(entry, targetDir, "Berhasil diekstrak ke '${targetDir.name}'")
+    }
+
+    private fun runExtract(entry: FileEntry, targetDir: File, successMessage: String) {
         viewModelScope.launch {
-            ScannerAndArchiveHelper.extractZip(getApplication(), entry, extractDir)
+            _messages.tryEmit("Mengekstrak '${entry.name}'...")
+            MediaAndArchiveEngine.extractArchive(getApplication(), entry, targetDir)
                 .onSuccess {
-                    _messages.tryEmit("Berhasil diekstrak ke '${it.name}'")
+                    _messages.tryEmit(successMessage)
                     reloadCurrentDirectory()
+                    refreshActiveCategoryIfAny()
+                    _internalStorage.value = storageRepo.getInternalStorageInfo()
                 }
                 .onFailure {
-                    _messages.tryEmit(it.localizedMessage ?: "Gagal mengekstrak arsip (format harus ZIP)")
+                    _messages.tryEmit(it.localizedMessage ?: "Gagal mengekstrak arsip")
                 }
+        }
+    }
+
+    fun viewArchiveContents(entry: FileEntry) {
+        pushOverlay(OverlayScreen.ArchiveBrowser(entry, autoExtract = false))
+    }
+
+    fun testArchive(entry: FileEntry, onResult: (ArchiveTestResult) -> Unit) {
+        viewModelScope.launch {
+            val result = MediaAndArchiveEngine.testArchiveIntegrity(getApplication(), entry)
+            onResult(result)
+        }
+    }
+
+    fun installApk(entry: FileEntry) {
+        viewModelScope.launch {
+            val ctx = getApplication<Application>()
+            val localApkResult = withContext(Dispatchers.IO) {
+                runCatching {
+                    if (!entry.isSaf && !entry.path.startsWith("content://")) {
+                        val file = File(entry.path)
+                        if (!file.exists()) error("File APK tidak ditemukan")
+                        file
+                    } else {
+                        val installCacheDir = File(ctx.cacheDir, "apk_install").apply {
+                            if (exists()) listFiles()?.forEach { old -> runCatching { old.delete() } }
+                            mkdirs()
+                        }
+                        val safeName = entry.name.replace(Regex("[^a-zA-Z0-9._-]"), "_")
+                            .let { if (it.endsWith(".apk", ignoreCase = true)) it else "$it.apk" }
+                        val target = File(installCacheDir, safeName)
+                        ctx.contentResolver.openInputStream(Uri.parse(entry.path))?.use { input ->
+                            target.outputStream().use { out -> input.copyTo(out) }
+                        } ?: error("Tidak dapat membaca file APK")
+                        target
+                    }
+                }
+            }
+
+            localApkResult.onSuccess { apkFile ->
+                AppUpdateChecker.launchApkInstaller(ctx, apkFile)
+                    .onSuccess { started ->
+                        if (!started) {
+                            _messages.tryEmit("Aktifkan izin 'Instal aplikasi tidak dikenal', lalu ketuk Instal lagi")
+                        }
+                    }
+                    .onFailure { err ->
+                        _messages.tryEmit(err.localizedMessage ?: "Gagal membuka pemasang APK")
+                    }
+            }.onFailure { err ->
+                _messages.tryEmit(err.localizedMessage ?: "File APK tidak dapat dibuka")
+            }
         }
     }
 
@@ -1245,6 +1339,173 @@ class KgManagerViewModel(application: Application) : AndroidViewModel(applicatio
                         adminFeedbackIsError = true
                     )
                 }
+            }
+        }
+    }
+
+    fun inspectApkAndGenerateDraft(rawApkUrl: String, currentRoughNotes: String) {
+        val cleanedUrl = rawApkUrl.trim()
+        if (cleanedUrl.isEmpty() || _updateState.value.isAdminBusy) return
+        _updateState.value = _updateState.value.copy(
+            isAdminBusy = true,
+            adminFeedback = "Membaca file APK dari tautan HTTPS…",
+            adminFeedbackIsError = false
+        )
+        viewModelScope.launch {
+            val inspectRes = AppUpdateChecker.inspectApkUrl(getApplication(), cleanedUrl)
+            val inspected = inspectRes.getOrElse { err ->
+                _updateState.value = _updateState.value.copy(
+                    isAdminBusy = false,
+                    adminFeedback = err.localizedMessage ?: "Gagal membaca tautan APK.",
+                    adminFeedbackIsError = true
+                )
+                return@launch
+            }
+
+            // Immediately push real APK metadata (version/code/file/size) into the draft
+            val currentDraft = _updateState.value.fetchedAdminDraft
+            val baseDraft = UpdateReleaseInfo(
+                versionName = inspected.versionName.ifBlank {
+                    currentDraft?.versionName ?: _updateState.value.availableRelease?.versionName ?: BuildConfig.VERSION_NAME
+                },
+                versionCode = inspected.versionCode.takeIf { it > 0 }
+                    ?: currentDraft?.versionCode?.takeIf { it > 0 }
+                    ?: _updateState.value.availableRelease?.versionCode?.takeIf { it > 0 }
+                    ?: (BuildConfig.VERSION_CODE + 1),
+                changelog = currentRoughNotes.ifBlank { currentDraft?.changelog.orEmpty() },
+                apkDownloadUrl = inspected.resolvedUrl,
+                releasePageUrl = inspected.releasePageUrl ?: currentDraft?.releasePageUrl ?: inspected.resolvedUrl,
+                apkFileName = inspected.fileName.ifBlank { currentDraft?.apkFileName.orEmpty() },
+                apkSizeBytes = if (inspected.sizeBytes > 0L) inspected.sizeBytes else (currentDraft?.apkSizeBytes ?: 0L),
+                isNewer = true
+            )
+            _updateState.value = _updateState.value.copy(
+                fetchedAdminDraft = baseDraft,
+                adminFeedback = if (inspected.readFromManifest) {
+                    "APK terbaca (v${baseDraft.versionName}, kode ${baseDraft.versionCode}). Menyusun catatan update dengan AI…"
+                } else {
+                    "${inspected.note ?: "Manifest tidak terbaca langsung."} Menyusun catatan update dengan AI…"
+                },
+                adminFeedbackIsError = false
+            )
+
+            val aiRes = ReleaseNotesAiGenerator.generateReleaseNotes(
+                appName = inspected.appLabel.ifBlank { "KG Manager" },
+                currentVersionName = BuildConfig.VERSION_NAME,
+                currentVersionCode = BuildConfig.VERSION_CODE,
+                detectedVersionName = inspected.versionName,
+                detectedVersionCode = inspected.versionCode,
+                readFromManifest = inspected.readFromManifest,
+                apkFileName = baseDraft.apkFileName,
+                apkSizeBytes = baseDraft.apkSizeBytes,
+                apkUrl = baseDraft.apkDownloadUrl.orEmpty(),
+                existingNotesOrKeywords = currentRoughNotes,
+                githubNotesHint = inspected.releaseNotesHint
+            )
+
+            aiRes.onSuccess { generated ->
+                val finalVersionName = when {
+                    inspected.readFromManifest && inspected.versionName.isNotBlank() -> inspected.versionName
+                    generated.versionName.isNotBlank() -> generated.versionName
+                    else -> baseDraft.versionName
+                }
+                val finalVersionCode = when {
+                    inspected.readFromManifest && inspected.versionCode > 0 -> inspected.versionCode
+                    generated.versionCode > 0 -> generated.versionCode
+                    else -> baseDraft.versionCode
+                }
+                val finalDraft = baseDraft.copy(
+                    versionName = finalVersionName,
+                    versionCode = finalVersionCode,
+                    changelog = generated.changelog
+                )
+                val statusMsg = if (inspected.readFromManifest) {
+                    "Berhasil! Versi asli v$finalVersionName (kode $finalVersionCode) & catatan AI sudah terisi."
+                } else {
+                    "Catatan AI sudah terisi (${inspected.note ?: "periksa kembali versi & kode versi secara manual"})."
+                }
+                _updateState.value = _updateState.value.copy(
+                    isAdminBusy = false,
+                    fetchedAdminDraft = finalDraft,
+                    adminFeedback = statusMsg,
+                    adminFeedbackIsError = false
+                )
+            }.onFailure { err ->
+                val prefix = if (inspected.readFromManifest) {
+                    "Versi APK v${baseDraft.versionName} (kode ${baseDraft.versionCode}) sudah terisi, tetapi AI gagal: "
+                } else {
+                    "AI gagal membuat catatan: "
+                }
+                _updateState.value = _updateState.value.copy(
+                    isAdminBusy = false,
+                    fetchedAdminDraft = baseDraft,
+                    adminFeedback = prefix + (err.localizedMessage ?: "Terjadi kesalahan."),
+                    adminFeedbackIsError = true
+                )
+            }
+        }
+    }
+
+    fun polishChangelogWithAi(
+        versionName: String,
+        versionCodeText: String,
+        apkUrl: String,
+        rawDraftNotes: String
+    ) {
+        if (_updateState.value.isAdminBusy) return
+        _updateState.value = _updateState.value.copy(
+            isAdminBusy = true,
+            adminFeedback = "Merapikan catatan update dengan AI…",
+            adminFeedbackIsError = false
+        )
+        viewModelScope.launch {
+            val currentDraft = _updateState.value.fetchedAdminDraft
+            val currentExisting = _updateState.value.availableRelease
+            val parsedCode = versionCodeText.trim().toIntOrNull() ?: 0
+            val aiRes = ReleaseNotesAiGenerator.generateReleaseNotes(
+                appName = "KG Manager",
+                currentVersionName = BuildConfig.VERSION_NAME,
+                currentVersionCode = BuildConfig.VERSION_CODE,
+                detectedVersionName = versionName.trim(),
+                detectedVersionCode = parsedCode,
+                readFromManifest = false,
+                apkFileName = currentDraft?.apkFileName ?: currentExisting?.apkFileName.orEmpty(),
+                apkSizeBytes = currentDraft?.apkSizeBytes ?: currentExisting?.apkSizeBytes ?: 0L,
+                apkUrl = apkUrl.trim(),
+                existingNotesOrKeywords = rawDraftNotes.trim(),
+                githubNotesHint = ""
+            )
+
+            aiRes.onSuccess { generated ->
+                val preservedApkUrl = apkUrl.trim().ifBlank {
+                    currentDraft?.apkDownloadUrl ?: currentExisting?.apkDownloadUrl.orEmpty()
+                }
+                val finalDraft = UpdateReleaseInfo(
+                    versionName = versionName.trim().ifBlank {
+                        generated.versionName.ifBlank { currentDraft?.versionName ?: BuildConfig.VERSION_NAME }
+                    },
+                    versionCode = parsedCode.takeIf { it > 0 }
+                        ?: generated.versionCode.takeIf { it > 0 }
+                        ?: (BuildConfig.VERSION_CODE + 1),
+                    changelog = generated.changelog,
+                    apkDownloadUrl = preservedApkUrl.ifBlank { null },
+                    releasePageUrl = currentDraft?.releasePageUrl ?: currentExisting?.releasePageUrl ?: preservedApkUrl.ifBlank { null },
+                    apkFileName = currentDraft?.apkFileName ?: currentExisting?.apkFileName.orEmpty(),
+                    apkSizeBytes = currentDraft?.apkSizeBytes ?: currentExisting?.apkSizeBytes ?: 0L,
+                    isNewer = true
+                )
+                _updateState.value = _updateState.value.copy(
+                    isAdminBusy = false,
+                    fetchedAdminDraft = finalDraft,
+                    adminFeedback = "Catatan update berhasil dirapikan dengan AI. Silakan cek sebelum diterbitkan.",
+                    adminFeedbackIsError = false
+                )
+            }.onFailure { err ->
+                _updateState.value = _updateState.value.copy(
+                    isAdminBusy = false,
+                    adminFeedback = err.localizedMessage ?: "Gagal merapikan catatan update dengan AI.",
+                    adminFeedbackIsError = true
+                )
             }
         }
     }

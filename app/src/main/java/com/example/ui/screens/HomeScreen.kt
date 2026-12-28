@@ -17,7 +17,9 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
-import androidx.compose.foundation.lazy.items
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.Send
@@ -39,6 +41,7 @@ import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -72,7 +75,12 @@ import com.example.ui.theme.CatEmerald
 import com.example.ui.theme.CatPink
 import com.example.ui.theme.CatPurple
 import com.example.ui.theme.CatRed
+import com.example.data.model.AppMotionLevel
+import com.example.ui.theme.KgMotion
 import com.example.ui.theme.LocalGlassTokens
+import com.example.ui.theme.LocalMotionLevel
+import com.example.ui.theme.gsapReveal
+import com.example.ui.theme.gsapScrollReveal
 import com.example.util.formatStorageGb
 import java.io.File
 
@@ -111,13 +119,19 @@ fun HomeScreen(
         ) {
             // Section: Kategori
             item(key = "home_cat_header", contentType = "header") {
-                SectionHeading(stringResource(R.string.section_categories))
+                SectionHeading(
+                    text = stringResource(R.string.section_categories),
+                    modifier = Modifier.gsapReveal(index = 0)
+                )
             }
             item(key = "home_cat_grid", contentType = "tile_grid") {
                 Column(
                     verticalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
-                    Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        modifier = Modifier.gsapReveal(index = 1)
+                    ) {
                         LiquidTileCard(
                             icon = Icons.Rounded.Image,
                             iconTint = CatBlue,
@@ -137,7 +151,10 @@ fun HomeScreen(
                             modifier = Modifier.weight(1f)
                         )
                     }
-                    Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        modifier = Modifier.gsapReveal(index = 2)
+                    ) {
                         LiquidTileCard(
                             icon = Icons.Rounded.MusicNote,
                             iconTint = CatPink,
@@ -157,7 +174,10 @@ fun HomeScreen(
                             modifier = Modifier.weight(1f)
                         )
                     }
-                    Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        modifier = Modifier.gsapReveal(index = 3)
+                    ) {
                         LiquidTileCard(
                             icon = Icons.Rounded.FolderZip,
                             iconTint = CatEmerald,
@@ -182,7 +202,7 @@ fun HomeScreen(
 
             // Section: Gambar terbaru
             item(key = "home_recent_header", contentType = "header") {
-                Column {
+                Column(modifier = Modifier.gsapReveal(index = 3)) {
                     Spacer(Modifier.height(6.dp))
                     SectionHeading(stringResource(R.string.section_recent_images))
                 }
@@ -193,12 +213,12 @@ fun HomeScreen(
                         text = stringResource(R.string.recent_images_empty),
                         style = MaterialTheme.typography.bodyLarge,
                         color = tokens.textSecondary,
-                        modifier = Modifier.padding(vertical = 10.dp)
+                        modifier = Modifier.padding(vertical = 10.dp).gsapReveal(index = 4)
                     )
                 } else {
                     val thumbShape = remember { RoundedCornerShape(18.dp) }
                     LazyRow(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                        items(recentImages, key = { it.id }, contentType = { "recent_image" }) { image ->
+                        itemsIndexed(recentImages, key = { _, it -> it.id }, contentType = { _, _ -> "recent_image" }) { idx, image ->
                             val imageRequest = remember(image.id, image.path, image.lastModified) {
                                 val model: Any = if (image.path.startsWith("content://")) image.path else File(image.path)
                                 ImageRequest.Builder(context)
@@ -213,6 +233,7 @@ fun HomeScreen(
                                 onClick = { onRecentImageClick(image) },
                                 modifier = Modifier
                                     .size(width = 88.dp, height = 88.dp)
+                                    .gsapScrollReveal(index = idx)
                                     .testTag("recent_image_${image.name}")
                             ) {
                                 AsyncImage(
@@ -229,7 +250,7 @@ fun HomeScreen(
 
             // Section: Penyimpanan
             item(key = "home_storage_header", contentType = "header") {
-                Column {
+                Column(modifier = Modifier.gsapReveal(index = 4)) {
                     Spacer(Modifier.height(6.dp))
                     SectionHeading(stringResource(R.string.section_storage))
                 }
@@ -248,7 +269,10 @@ fun HomeScreen(
                 Column(
                     verticalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
-                    Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        modifier = Modifier.gsapReveal(index = 5)
+                    ) {
                         LiquidTileCard(
                             icon = Icons.Rounded.Smartphone,
                             iconTint = CatBlue,
@@ -270,7 +294,10 @@ fun HomeScreen(
                             modifier = Modifier.weight(1f)
                         )
                     }
-                    Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        modifier = Modifier.gsapReveal(index = 6)
+                    ) {
                         LiquidTileCard(
                             icon = Icons.Rounded.CloudUpload,
                             iconTint = CatEmerald,
@@ -297,7 +324,7 @@ fun HomeScreen(
             item {
                 Spacer(Modifier.height(6.dp))
                 Row(
-                    modifier = Modifier.fillMaxWidth(),
+                    modifier = Modifier.fillMaxWidth().gsapReveal(index = 6),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.SpaceBetween
                 ) {
@@ -360,7 +387,8 @@ fun HomeScreen(
             }
             item(key = "home_other_grid", contentType = "tile_grid") {
                 Row(
-                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    modifier = Modifier.gsapReveal(index = 7)
                 ) {
                     LiquidTileCard(
                         icon = Icons.Rounded.Folder,
@@ -387,13 +415,13 @@ fun HomeScreen(
 }
 
 @Composable
-private fun SectionHeading(text: String) {
+private fun SectionHeading(text: String, modifier: Modifier = Modifier) {
     val tokens = LocalGlassTokens.current
     Text(
         text = text,
         style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold),
         color = tokens.textPrimary,
-        modifier = Modifier.padding(vertical = 2.dp)
+        modifier = modifier.padding(vertical = 2.dp)
     )
 }
 
@@ -454,9 +482,21 @@ private fun LiquidTileCard(
                 }
             }
             if (progress != null) {
+                val motionLevel = LocalMotionLevel.current
+                var barStarted by remember { mutableStateOf(motionLevel == AppMotionLevel.OFF) }
+                LaunchedEffect(motionLevel) { barStarted = true }
+                val animatedProgress by animateFloatAsState(
+                    targetValue = if (barStarted) progress.coerceIn(0f, 1f) else 0f,
+                    animationSpec = tween(
+                        durationMillis = KgMotion.durationFor(motionLevel, 720),
+                        delayMillis = if (motionLevel == AppMotionLevel.OFF) 0 else 140,
+                        easing = KgMotion.ExpoOut
+                    ),
+                    label = "storage_bar_fill"
+                )
                 Spacer(Modifier.height(6.dp))
                 LinearProgressIndicator(
-                    progress = { progress },
+                    progress = { animatedProgress },
                     modifier = Modifier
                         .fillMaxWidth()
                         .height(4.dp)

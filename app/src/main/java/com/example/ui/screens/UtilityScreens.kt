@@ -4,7 +4,10 @@ import android.content.Intent
 import android.net.Uri
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -13,6 +16,7 @@ import androidx.compose.animation.scaleOut
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.detectTransformGestures
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
@@ -32,8 +36,8 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
-import androidx.compose.foundation.lazy.grid.items
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.grid.itemsIndexed as gridItemsIndexed
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -67,6 +71,7 @@ import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -77,12 +82,14 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
 import coil.request.ImageRequest
@@ -92,8 +99,11 @@ import com.example.data.model.FileCategory
 import com.example.data.model.FileEntry
 import com.example.data.repository.BackupUiState
 import com.example.data.repository.CloudBackupItem
+import com.example.data.repository.MediaAndArchiveEngine
 import com.example.data.repository.findActivity
+import com.example.ui.components.FileContextMenuHost
 import com.example.ui.components.FileGridCard
+import com.example.ui.components.FileMenuActions
 import com.example.ui.components.FileRowCard
 import com.example.ui.components.GlassBackHeader
 import com.example.ui.components.GlassCard
@@ -101,18 +111,25 @@ import com.example.ui.components.fileVisualFor
 import com.example.ui.components.focusedGlassBorderBrush
 import com.example.ui.components.focusedGlassShadowColor
 import com.example.ui.components.focusedGlassSurfaceColor
+import com.example.ui.components.rememberFileContextMenuController
 import com.example.ui.components.softEntrance
 import com.example.ui.theme.CatAmber
 import com.example.ui.theme.CatBlue
 import com.example.ui.theme.CatEmerald
 import com.example.ui.theme.CatPurple
 import com.example.ui.theme.CatRed
+import com.example.data.model.AppMotionLevel
+import com.example.ui.theme.KgMotion
 import com.example.ui.theme.LocalGlassTokens
+import com.example.ui.theme.LocalMotionLevel
+import com.example.ui.theme.gsapReveal
+import com.example.ui.theme.gsapScrollReveal
 import com.example.util.formatDateGroupHeader
 import com.example.util.formatFileSize
 import com.example.util.formatTimestamp
 import com.example.util.isTextLikeFile
 import com.google.firebase.auth.FirebaseUser
+import kotlinx.coroutines.launch
 import java.io.File
 
 @Composable
@@ -127,12 +144,12 @@ fun CategoryBrowserScreen(
     onChangeSortMode: (CategorySortMode) -> Unit,
     onRequestAllFilesAccess: () -> Unit,
     onEntryClick: (FileEntry) -> Unit,
-    onMoveToTrash: (FileEntry) -> Unit,
-    onShare: (FileEntry) -> Unit,
+    fileMenuActions: FileMenuActions,
     modifier: Modifier = Modifier
 ) {
     BackHandler(onBack = onBack)
     val tokens = LocalGlassTokens.current
+    val menuController = rememberFileContextMenuController()
     var showSortPopup by remember { mutableStateOf(false) }
 
     // Group files by date header ("Hari ini", "Kemarin", "26 Des") when sorted by date
@@ -237,20 +254,28 @@ fun CategoryBrowserScreen(
                                     text = header,
                                     style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
                                     color = tokens.textPrimary,
-                                    modifier = Modifier.padding(top = 10.dp, bottom = 2.dp)
+                                    modifier = Modifier.padding(top = 10.dp, bottom = 2.dp).gsapScrollReveal(index = 0, slideYDp = 8.dp)
                                 )
                             }
                         }
-                        items(
+                        gridItemsIndexed(
                             items = groupItems,
-                            key = { it.id },
-                            contentType = { "file_grid" }
-                        ) { entry ->
+                            key = { _, it -> it.id },
+                            contentType = { _, _ -> "file_grid" }
+                        ) { idx, entry ->
                             FileGridCard(
                                 entry = entry,
                                 isSelected = false,
-                                onClick = { onEntryClick(entry) },
-                                onMoreClick = { onShare(entry) }
+                                onClick = {
+                                    if (MediaAndArchiveEngine.isZipContainer(entry)) {
+                                        menuController.openSingleTap(entry)
+                                    } else {
+                                        onEntryClick(entry)
+                                    }
+                                },
+                                onLongClick = { menuController.openLongPress(entry) },
+                                onMoreClick = { menuController.openLongPress(entry) },
+                                modifier = Modifier.gsapScrollReveal(index = idx)
                             )
                         }
                     }
@@ -268,22 +293,29 @@ fun CategoryBrowserScreen(
                                     text = header,
                                     style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
                                     color = tokens.textPrimary,
-                                    modifier = Modifier.padding(top = 10.dp, bottom = 2.dp)
+                                    modifier = Modifier.padding(top = 10.dp, bottom = 2.dp).gsapScrollReveal(index = 0, slideYDp = 8.dp)
                                 )
                             }
                         }
-                        items(
+                        itemsIndexed(
                             items = groupItems,
-                            key = { it.id },
-                            contentType = { "file_row" }
-                        ) { entry ->
+                            key = { _, it -> it.id },
+                            contentType = { _, _ -> "file_row" }
+                        ) { idx, entry ->
                             FileRowCard(
                                 entry = entry,
                                 isSelected = false,
                                 isSelectionMode = false,
-                                onClick = { onEntryClick(entry) },
-                                onLongClick = {},
-                                onMoreClick = { onMoveToTrash(entry) }
+                                onClick = {
+                                    if (MediaAndArchiveEngine.isZipContainer(entry)) {
+                                        menuController.openSingleTap(entry)
+                                    } else {
+                                        onEntryClick(entry)
+                                    }
+                                },
+                                onLongClick = { menuController.openLongPress(entry) },
+                                onMoreClick = { menuController.openLongPress(entry) },
+                                modifier = Modifier.gsapScrollReveal(index = idx)
                             )
                         }
                     }
@@ -292,10 +324,11 @@ fun CategoryBrowserScreen(
         }
 
         // Liquid Glass Sort Popup Overlay
+        val motionLevel = LocalMotionLevel.current
         AnimatedVisibility(
             visible = showSortPopup,
-            enter = fadeIn(tween(170, easing = FastOutSlowInEasing)),
-            exit = fadeOut(tween(140, easing = FastOutSlowInEasing)),
+            enter = fadeIn(tween(KgMotion.durationFor(motionLevel, 240), easing = KgMotion.Power3Out)),
+            exit = fadeOut(tween(KgMotion.durationFor(motionLevel, 150), easing = KgMotion.Power2Out)),
             modifier = Modifier.fillMaxSize()
         ) {
             Box(
@@ -315,8 +348,14 @@ fun CategoryBrowserScreen(
                         .widthIn(max = 360.dp)
                         .fillMaxWidth()
                         .animateEnterExit(
-                            enter = scaleIn(initialScale = 0.92f, animationSpec = tween(200, easing = FastOutSlowInEasing)),
-                            exit = scaleOut(targetScale = 0.94f, animationSpec = tween(150, easing = FastOutSlowInEasing))
+                            enter = scaleIn(
+                                initialScale = if (motionLevel == AppMotionLevel.OFF) 1f else 0.90f,
+                                animationSpec = tween(KgMotion.durationFor(motionLevel, 280), easing = KgMotion.ExpoOut)
+                            ),
+                            exit = scaleOut(
+                                targetScale = if (motionLevel == AppMotionLevel.OFF) 1f else 0.94f,
+                                animationSpec = tween(KgMotion.durationFor(motionLevel, 160), easing = KgMotion.Power2Out)
+                            )
                         )
                         .shadow(
                             elevation = 24.dp,
@@ -386,6 +425,11 @@ fun CategoryBrowserScreen(
                 }
             }
         }
+
+        FileContextMenuHost(
+            controller = menuController,
+            actions = fileMenuActions
+        )
     }
 }
 
@@ -547,11 +591,11 @@ fun CloudScreen(
                                         modifier = Modifier.padding(top = 4.dp)
                                     )
                                 }
-                                items(backupState.items, key = { it.id }) { item: CloudBackupItem ->
+                                itemsIndexed(backupState.items, key = { _, it -> it.id }) { idx, item: CloudBackupItem ->
                                     GlassCard(
                                         shape = RoundedCornerShape(18.dp),
                                         contentPadding = 12.dp,
-                                        modifier = Modifier.fillMaxWidth()
+                                        modifier = Modifier.fillMaxWidth().gsapScrollReveal(index = idx)
                                     ) {
                                         Row(verticalAlignment = Alignment.CenterVertically) {
                                             Column(modifier = Modifier.weight(1f)) {
@@ -594,8 +638,8 @@ fun CloudScreen(
                     )
                 }
 
-                items(services, key = { it.packageName }) { service ->
-                    val tint = palette[services.indexOf(service) % palette.size]
+                itemsIndexed(services, key = { _, it -> it.packageName }) { idx, service ->
+                    val tint = palette[idx % palette.size]
                     GlassCard(
                         shape = RoundedCornerShape(22.dp),
                         contentPadding = 16.dp,
@@ -610,7 +654,7 @@ fun CloudScreen(
                                 )
                             }
                         },
-                        modifier = Modifier.fillMaxWidth().testTag("cloud_${service.name}")
+                        modifier = Modifier.fillMaxWidth().gsapScrollReveal(index = idx).testTag("cloud_${service.name}")
                     ) {
                         Row(
                             modifier = Modifier.fillMaxWidth(),
@@ -652,11 +696,12 @@ fun SearchScreen(
     onQueryChange: (String) -> Unit,
     onBack: () -> Unit,
     onEntryClick: (FileEntry) -> Unit,
-    onMoveToTrash: (FileEntry) -> Unit,
+    fileMenuActions: FileMenuActions,
     modifier: Modifier = Modifier
 ) {
     BackHandler(onBack = onBack)
     val tokens = LocalGlassTokens.current
+    val menuController = rememberFileContextMenuController()
 
     Box(modifier = modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
         Column(modifier = Modifier.fillMaxSize().widthIn(max = 680.dp)) {
@@ -714,20 +759,32 @@ fun SearchScreen(
                         contentPadding = PaddingValues(start = 20.dp, end = 20.dp, top = 6.dp, bottom = 104.dp),
                         verticalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
-                        items(results, key = { it.id }) { entry ->
+                        itemsIndexed(results, key = { _, it -> it.id }) { idx, entry ->
                             FileRowCard(
                                 entry = entry,
                                 isSelected = false,
                                 isSelectionMode = false,
-                                onClick = { onEntryClick(entry) },
-                                onLongClick = {},
-                                onMoreClick = { onMoveToTrash(entry) }
+                                onClick = {
+                                    if (MediaAndArchiveEngine.isZipContainer(entry)) {
+                                        menuController.openSingleTap(entry)
+                                    } else {
+                                        onEntryClick(entry)
+                                    }
+                                },
+                                onLongClick = { menuController.openLongPress(entry) },
+                                onMoreClick = { menuController.openLongPress(entry) },
+                                modifier = Modifier.gsapScrollReveal(index = idx)
                             )
                         }
                     }
                 }
             }
         }
+
+        FileContextMenuHost(
+            controller = menuController,
+            actions = fileMenuActions
+        )
     }
 }
 
@@ -750,9 +807,13 @@ fun FilePreviewScreen(
     val textContent by remember(entry) {
         mutableStateOf(if (isText) readTextPreview(entry).getOrElse { "Gagal membaca isi file." } else "")
     }
-    var scale by remember { mutableFloatStateOf(1f) }
-    var offsetX by remember { mutableFloatStateOf(0f) }
-    var offsetY by remember { mutableFloatStateOf(0f) }
+    val previewScope = rememberCoroutineScope()
+    val scaleAnim = remember { Animatable(1f) }
+    val offsetXAnim = remember { Animatable(0f) }
+    val offsetYAnim = remember { Animatable(0f) }
+    var previewSize by remember { mutableStateOf(IntSize.Zero) }
+    val previewSpring = remember { spring<Float>(dampingRatio = 0.86f, stiffness = Spring.StiffnessMediumLow) }
+    val motionLevel = LocalMotionLevel.current
 
     Box(modifier = modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
         Column(modifier = Modifier.fillMaxSize().widthIn(max = 680.dp)) {
@@ -787,24 +848,66 @@ fun FilePreviewScreen(
                                 modifier = Modifier
                                     .fillMaxSize()
                                     .clip(RoundedCornerShape(20.dp))
-                                    .pointerInput(Unit) {
+                                    .onSizeChanged { previewSize = it }
+                                    .pointerInput(entry.id) {
+                                        detectTapGestures(
+                                            onDoubleTap = { tapOffset ->
+                                                previewScope.launch {
+                                                    if (scaleAnim.targetValue > 1.05f || scaleAnim.value > 1.05f) {
+                                                        if (motionLevel == AppMotionLevel.OFF) {
+                                                            scaleAnim.snapTo(1f)
+                                                            offsetXAnim.snapTo(0f)
+                                                            offsetYAnim.snapTo(0f)
+                                                        } else {
+                                                            launch { scaleAnim.animateTo(1f, previewSpring) }
+                                                            launch { offsetXAnim.animateTo(0f, previewSpring) }
+                                                            launch { offsetYAnim.animateTo(0f, previewSpring) }
+                                                        }
+                                                    } else {
+                                                        val targetScale = 2.6f
+                                                        val w = previewSize.width.toFloat().coerceAtLeast(1f)
+                                                        val h = previewSize.height.toFloat().coerceAtLeast(1f)
+                                                        val maxX = ((w * targetScale) - w) / 2f
+                                                        val maxY = ((h * targetScale) - h) / 2f
+                                                        val targetX = ((w / 2f - tapOffset.x) * (targetScale - 1f)).coerceIn(-maxX, maxX)
+                                                        val targetY = ((h / 2f - tapOffset.y) * (targetScale - 1f)).coerceIn(-maxY, maxY)
+                                                        if (motionLevel == AppMotionLevel.OFF) {
+                                                            scaleAnim.snapTo(targetScale)
+                                                            offsetXAnim.snapTo(targetX)
+                                                            offsetYAnim.snapTo(targetY)
+                                                        } else {
+                                                            launch { scaleAnim.animateTo(targetScale, previewSpring) }
+                                                            launch { offsetXAnim.animateTo(targetX, previewSpring) }
+                                                            launch { offsetYAnim.animateTo(targetY, previewSpring) }
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        )
+                                    }
+                                    .pointerInput(entry.id) {
                                         detectTransformGestures { _, pan, zoom, _ ->
-                                            scale = (scale * zoom).coerceIn(1f, 4f)
-                                            if (scale > 1f) {
-                                                offsetX += pan.x
-                                                offsetY += pan.y
-                                            } else {
-                                                offsetX = 0f
-                                                offsetY = 0f
+                                            val nextScale = (scaleAnim.value * zoom).coerceIn(1f, 4f)
+                                            val w = previewSize.width.toFloat().coerceAtLeast(1f)
+                                            val h = previewSize.height.toFloat().coerceAtLeast(1f)
+                                            val maxX = ((w * nextScale) - w) / 2f
+                                            val maxY = ((h * nextScale) - h) / 2f
+                                            val nextX = if (nextScale > 1.02f) (offsetXAnim.value + pan.x).coerceIn(-maxX, maxX) else 0f
+                                            val nextY = if (nextScale > 1.02f) (offsetYAnim.value + pan.y).coerceIn(-maxY, maxY) else 0f
+                                            previewScope.launch {
+                                                scaleAnim.snapTo(nextScale)
+                                                offsetXAnim.snapTo(nextX)
+                                                offsetYAnim.snapTo(nextY)
                                             }
                                         }
                                     }
-                                    .graphicsLayer(
-                                        scaleX = scale,
-                                        scaleY = scale,
-                                        translationX = offsetX,
-                                        translationY = offsetY
-                                    )
+                                    .graphicsLayer {
+                                        val s = scaleAnim.value
+                                        scaleX = s
+                                        scaleY = s
+                                        translationX = offsetXAnim.value
+                                        translationY = offsetYAnim.value
+                                    }
                             )
                         }
                     }

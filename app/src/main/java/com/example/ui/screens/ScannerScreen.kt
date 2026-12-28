@@ -16,7 +16,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Android
@@ -50,6 +50,8 @@ import com.example.ui.theme.CatPink
 import com.example.ui.theme.CatPurple
 import com.example.ui.theme.CatRed
 import com.example.ui.theme.LocalGlassTokens
+import com.example.ui.theme.gsapReveal
+import com.example.ui.theme.gsapScrollReveal
 import com.example.util.formatFileSize
 
 @Composable
@@ -75,7 +77,11 @@ fun ScannerScreen(
                 modifier = Modifier.fillMaxSize()
             ) {
                 item {
-                    GlassCard(shape = RoundedCornerShape(24.dp), contentPadding = 20.dp, modifier = Modifier.fillMaxWidth()) {
+                    GlassCard(
+                        shape = RoundedCornerShape(24.dp),
+                        contentPadding = 20.dp,
+                        modifier = Modifier.fillMaxWidth().gsapReveal(index = 0)
+                    ) {
                         Column(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalAlignment = Alignment.CenterHorizontally
@@ -145,7 +151,7 @@ fun ScannerScreen(
                     // Duplicate groups
                     item {
                         Row(
-                            modifier = Modifier.fillMaxWidth().padding(top = 6.dp),
+                            modifier = Modifier.fillMaxWidth().padding(top = 6.dp).gsapReveal(index = 1),
                             horizontalArrangement = Arrangement.SpaceBetween,
                             verticalAlignment = Alignment.CenterVertically
                         ) {
@@ -171,8 +177,12 @@ fun ScannerScreen(
                             Text("Tidak ada file duplikat ditemukan.", color = tokens.textSecondary, style = MaterialTheme.typography.bodyMedium)
                         }
                     } else {
-                        items(result.duplicateGroups, key = { it.hash }) { group ->
-                            GlassCard(shape = RoundedCornerShape(20.dp), contentPadding = 14.dp, modifier = Modifier.fillMaxWidth()) {
+                        itemsIndexed(result.duplicateGroups, key = { _, it -> it.hash }) { idx, group ->
+                            GlassCard(
+                                shape = RoundedCornerShape(20.dp),
+                                contentPadding = 14.dp,
+                                modifier = Modifier.fillMaxWidth().gsapScrollReveal(index = idx)
+                            ) {
                                 Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                                     Text(
                                         text = "${group.files.size} salinan identik · Hemat ${formatFileSize(group.wastedBytes)}",
@@ -207,7 +217,7 @@ fun ScannerScreen(
                     // Large files
                     item {
                         Row(
-                            modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
+                            modifier = Modifier.fillMaxWidth().padding(top = 8.dp).gsapReveal(index = 1),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             Icon(Icons.Rounded.Storage, contentDescription = null, tint = CatPink, modifier = Modifier.size(20.dp))
@@ -220,15 +230,15 @@ fun ScannerScreen(
                             Text("Tidak ada file berukuran lebih dari 50 MB.", color = tokens.textSecondary, style = MaterialTheme.typography.bodyMedium)
                         }
                     } else {
-                        items(result.largeFiles, key = { it.id }) { file ->
-                            ScanFileRow(file, onTrash = { onTrashFiles(listOf(file)) })
+                        itemsIndexed(result.largeFiles, key = { _, it -> it.id }) { idx, file ->
+                            ScanFileRow(file, onTrash = { onTrashFiles(listOf(file)) }, modifier = Modifier.gsapScrollReveal(index = idx))
                         }
                     }
 
                     // Old APKs
                     item {
                         Row(
-                            modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
+                            modifier = Modifier.fillMaxWidth().padding(top = 8.dp).gsapReveal(index = 1),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             Icon(Icons.Rounded.Android, contentDescription = null, tint = CatAndroid, modifier = Modifier.size(20.dp))
@@ -241,8 +251,8 @@ fun ScannerScreen(
                             Text("Tidak ada file APK tersimpan.", color = tokens.textSecondary, style = MaterialTheme.typography.bodyMedium)
                         }
                     } else {
-                        items(result.oldApks, key = { "apk_${it.id}" }) { file ->
-                            ScanFileRow(file, onTrash = { onTrashFiles(listOf(file)) })
+                        itemsIndexed(result.oldApks, key = { _, it -> "apk_${it.id}" }) { idx, file ->
+                            ScanFileRow(file, onTrash = { onTrashFiles(listOf(file)) }, modifier = Modifier.gsapScrollReveal(index = idx))
                         }
                     }
                 }
@@ -252,9 +262,9 @@ fun ScannerScreen(
 }
 
 @Composable
-private fun ScanFileRow(entry: FileEntry, onTrash: () -> Unit) {
+private fun ScanFileRow(entry: FileEntry, onTrash: () -> Unit, modifier: Modifier = Modifier) {
     val tokens = LocalGlassTokens.current
-    GlassCard(shape = RoundedCornerShape(18.dp), contentPadding = 12.dp, modifier = Modifier.fillMaxWidth()) {
+    GlassCard(shape = RoundedCornerShape(18.dp), contentPadding = 12.dp, modifier = modifier.fillMaxWidth()) {
         Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             Column(modifier = Modifier.weight(1f)) {
                 Text(entry.name, style = MaterialTheme.typography.titleSmall, color = tokens.textPrimary, maxLines = 1, overflow = TextOverflow.Ellipsis)

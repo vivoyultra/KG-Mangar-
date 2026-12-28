@@ -18,7 +18,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -59,6 +59,8 @@ import com.example.ui.theme.CatAmber
 import com.example.ui.theme.CatEmerald
 import com.example.ui.theme.CatRed
 import com.example.ui.theme.LocalGlassTokens
+import com.example.ui.theme.gsapReveal
+import com.example.ui.theme.gsapScrollReveal
 import com.example.util.formatFileSize
 import com.example.util.formatTimestamp
 
@@ -107,6 +109,7 @@ fun SafeFolderScreen(
                     Box(
                         modifier = Modifier
                             .size(68.dp)
+                            .gsapReveal(index = 0)
                             .clip(RoundedCornerShape(22.dp))
                             .background(CatAmber.copy(alpha = 0.16f)),
                         contentAlignment = Alignment.Center
@@ -154,8 +157,11 @@ fun SafeFolderScreen(
                         listOf("", "0", "DEL")
                     )
                     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                        rows.forEach { row ->
-                            Row(horizontalArrangement = Arrangement.spacedBy(18.dp)) {
+                        rows.forEachIndexed { rowIdx, row ->
+                            Row(
+                                horizontalArrangement = Arrangement.spacedBy(18.dp),
+                                modifier = Modifier.gsapReveal(index = rowIdx + 1, slideYDp = 12.dp, staggerMs = 28L)
+                            ) {
                                 row.forEach { key ->
                                     when (key) {
                                         "" -> Spacer(Modifier.size(68.dp))
@@ -223,7 +229,7 @@ fun SafeFolderScreen(
                 }
             } else if (vaultItems.isEmpty()) {
                 Column(
-                    modifier = Modifier.fillMaxSize().padding(32.dp),
+                    modifier = Modifier.fillMaxSize().padding(32.dp).gsapReveal(index = 0),
                     verticalArrangement = Arrangement.Center,
                     horizontalAlignment = Alignment.CenterHorizontally
                 ) {
@@ -247,8 +253,12 @@ fun SafeFolderScreen(
                     contentPadding = PaddingValues(horizontal = 20.dp, vertical = 14.dp),
                     verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
-                    items(vaultItems, key = { it.id }) { item ->
-                        GlassCard(shape = RoundedCornerShape(20.dp), contentPadding = 12.dp, modifier = Modifier.fillMaxWidth()) {
+                    itemsIndexed(vaultItems, key = { _, it -> it.id }) { idx, item ->
+                        GlassCard(
+                            shape = RoundedCornerShape(20.dp),
+                            contentPadding = 12.dp,
+                            modifier = Modifier.fillMaxWidth().gsapScrollReveal(index = idx)
+                        ) {
                             Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                                 Box(
                                     modifier = Modifier
@@ -332,7 +342,7 @@ fun TrashScreen(
             )
             if (trashItems.isEmpty()) {
                 Column(
-                    modifier = Modifier.fillMaxSize().padding(32.dp),
+                    modifier = Modifier.fillMaxSize().padding(32.dp).gsapReveal(index = 0),
                     verticalArrangement = Arrangement.Center,
                     horizontalAlignment = Alignment.CenterHorizontally
                 ) {
@@ -352,8 +362,12 @@ fun TrashScreen(
                     contentPadding = PaddingValues(horizontal = 20.dp, vertical = 14.dp),
                     verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
-                    items(trashItems, key = { it.id }) { item ->
-                        GlassCard(shape = RoundedCornerShape(20.dp), contentPadding = 12.dp, modifier = Modifier.fillMaxWidth()) {
+                    itemsIndexed(trashItems, key = { _, it -> it.id }) { idx, item ->
+                        GlassCard(
+                            shape = RoundedCornerShape(20.dp),
+                            contentPadding = 12.dp,
+                            modifier = Modifier.fillMaxWidth().gsapScrollReveal(index = idx)
+                        ) {
                             Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                                 Box(
                                     modifier = Modifier

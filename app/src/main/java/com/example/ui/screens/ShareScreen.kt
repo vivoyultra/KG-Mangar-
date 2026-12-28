@@ -42,6 +42,7 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -101,7 +102,12 @@ import com.example.ui.theme.CatEmerald
 import com.example.ui.theme.CatPink
 import com.example.ui.theme.CatPurple
 import com.example.ui.theme.CatRed
+import com.example.data.model.AppMotionLevel
+import com.example.ui.theme.KgMotion
 import com.example.ui.theme.LocalGlassTokens
+import com.example.ui.theme.LocalMotionLevel
+import com.example.ui.theme.gsapReveal
+import com.example.ui.theme.gsapScrollReveal
 import com.example.util.QrHelper
 import com.example.util.formatFileSize
 import kotlinx.coroutines.Dispatchers
@@ -174,13 +180,20 @@ fun ShareScreen(
                 }
             )
 
+            val motionLevel = LocalMotionLevel.current
             AnimatedContent(
                 targetState = activeMode,
                 transitionSpec = {
-                    (fadeIn(tween(220, easing = FastOutSlowInEasing)) +
-                        slideInVertically(tween(220, easing = FastOutSlowInEasing)) { it / 16 }) togetherWith
-                        (fadeOut(tween(140, easing = FastOutSlowInEasing)) +
-                            slideOutVertically(tween(140, easing = FastOutSlowInEasing)) { -it / 24 })
+                    if (motionLevel == AppMotionLevel.OFF) {
+                        fadeIn(tween(0)) togetherWith fadeOut(tween(0))
+                    } else {
+                        val enterMs = KgMotion.durationFor(motionLevel, 320)
+                        val exitMs = KgMotion.durationFor(motionLevel, 170)
+                        (fadeIn(tween(enterMs, easing = KgMotion.Power3Out)) +
+                            slideInVertically(tween(enterMs, easing = KgMotion.ExpoOut)) { it / 14 }) togetherWith
+                            (fadeOut(tween(exitMs, easing = KgMotion.Power2Out)) +
+                                slideOutVertically(tween(exitMs, easing = KgMotion.Power2Out)) { -it / 22 })
+                    }
                 },
                 label = "share_mode_anim",
                 modifier = Modifier.weight(1f)
@@ -462,7 +475,7 @@ private fun ShareSendContent(
             GlassCard(
                 shape = RoundedCornerShape(28.dp),
                 contentPadding = 20.dp,
-                modifier = Modifier.fillMaxWidth()
+                modifier = Modifier.fillMaxWidth().gsapReveal(index = 0)
             ) {
                 Column(
                     horizontalAlignment = Alignment.CenterHorizontally,
@@ -600,7 +613,7 @@ private fun ShareSendContent(
                     contentPadding = PaddingValues(start = 20.dp, end = 20.dp, top = 6.dp, bottom = 100.dp),
                     verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    items(availableItems, key = { it.id }) { entry ->
+                    itemsIndexed(availableItems, key = { _, it -> it.id }) { idx, entry ->
                         val isPicked = selectedMap.value.containsKey(entry.id)
                         val (icon, tint) = fileVisualFor(entry)
                         GlassCard(
@@ -613,6 +626,7 @@ private fun ShareSendContent(
                             },
                             modifier = Modifier
                                 .fillMaxWidth()
+                                .gsapScrollReveal(index = idx)
                                 .then(
                                     if (isPicked) Modifier.border(1.6.dp, tokens.accent, RoundedCornerShape(18.dp))
                                     else Modifier
@@ -921,11 +935,11 @@ private fun ShareReceiveContent(
             }
         }
 
-        items(receivedList, key = { it.name }) { item ->
+        itemsIndexed(receivedList, key = { _, it -> it.name }) { idx, item ->
             GlassCard(
                 shape = RoundedCornerShape(18.dp),
                 contentPadding = 14.dp,
-                modifier = Modifier.fillMaxWidth()
+                modifier = Modifier.fillMaxWidth().gsapScrollReveal(index = idx)
             ) {
                 Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     Text(item.name, style = MaterialTheme.typography.titleSmall, color = tokens.textPrimary, maxLines = 1, overflow = TextOverflow.Ellipsis)

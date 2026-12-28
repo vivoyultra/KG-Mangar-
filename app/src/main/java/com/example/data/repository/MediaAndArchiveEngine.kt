@@ -37,6 +37,14 @@ data class ArchiveItem(
     val lastModified: Long
 )
 
+@Immutable
+data class ArchiveTestResult(
+    val isValid: Boolean,
+    val entryCount: Int,
+    val totalBytes: Long,
+    val message: String
+)
+
 enum class PhotoEditFilter(val label: String) {
     ORIGINAL("Asli"),
     BW("Hitam Putih"),
@@ -74,19 +82,31 @@ object MediaAndArchiveEngine {
             )
     }
 
+    fun isApkPackage(name: String): Boolean {
+        val lower = name.lowercase(Locale.ROOT)
+        return lower.endsWith(".apk") || lower.endsWith(".xapk") || lower.endsWith(".apks")
+    }
+
+    fun isZipContainer(entry: FileEntry): Boolean {
+        return isArchiveFile(entry.name, entry.mimeType) || isApkPackage(entry.name)
+    }
+
     fun defaultExtractFolder(entry: FileEntry, primaryRoot: File): File {
         val baseName = entry.name
             .removeSuffix(".tar.gz")
             .removeSuffix(".TAR.GZ")
             .substringBeforeLast('.')
             .ifBlank { "Arsip_KG" }
-        val parent = if (!entry.isSaf && !entry.path.startsWith("content://")) {
+        val parent = parentExtractFolder(entry, primaryRoot)
+        return File(parent, baseName)
+    }
+
+    fun parentExtractFolder(entry: FileEntry, primaryRoot: File): File {
+        return if (!entry.isSaf && !entry.path.startsWith("content://")) {
             File(entry.path).parentFile?.takeIf { it.exists() && it.canWrite() }
         } else {
             null
         } ?: File(primaryRoot, Environment.DIRECTORY_DOWNLOADS).apply { mkdirs() }
-
-        return File(parent, baseName)
     }
 
     fun defaultOutputDirFor(entry: FileEntry, primaryRoot: File): File {
@@ -325,6 +345,109 @@ object MediaAndArchiveEngine {
                 }
             }
             targetDir
+        }
+    }
+
+    suspend fun testArchiveIntegrity(
+        context: Context,
+        entry: FileEntry
+    ): ArchiveTestResult = withContext(Dispatchers.IO) {
+        runCatching {
+            val lower = entry.name.lowercase(Locale.ROOT)
+            var count = 0
+            var totalBytes = 0L
+            val scratch = ByteArray(16 * 1024)
+
+            when {
+                lower.endsWith(".tar.gz") || lower.endsWith(".tgz") -> {
+                    openStream(context, entry).use { raw ->
+                        GZIPInputStream(BufferedInputStream(raw)).use { gz ->
+                            readTarStream(gz, readContent = true) { item, bodyStream ->
+                                count++
+                                if (!item.isDirectory && item.sizeBytes > 0L) {
+                                    var rem = item.sizeBytes
+                                    while (rem > 0L) {
+                                        val n = bodyStream.read(scratch, 0, minOf(scratch.size.toLong(), rem).toInt())
+                                        if (n <= 0) error("Isi TAR.GZ terpotong pada '${item.name}'")
+                                        rem -= n
+                                        totalBytes += n
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+                lower.endsWith(".tar") -> {
+                    openStream(context, entry).use { raw ->
+                        readTarStream(BufferedInputStream(raw), readContent = true) { item, bodyStream ->
+                            count++
+                            if (!item.isDirectory && item.sizeBytes > 0L) {
+                                var rem = item.sizeBytes
+                                while (rem > 0L) {
+                                    val n = bodyStream.read(scratch, 0, minOf(scratch.size.toLong(), rem).toInt())
+                                    if (n <= 0) error("Isi TAR terpotong pada '${item.name}'")
+                                    rem -= n
+                                    totalBytes += n
+                                }
+                            }
+                        }
+                    }
+                }
+                lower.endsWith(".gz") -> {
+                    openStream(context, entry).use { raw ->
+                        GZIPInputStream(BufferedInputStream(raw)).use { gz ->
+                            while (true) {
+                                val n = gz.read(scratch)
+                                if (n <= 0) break
+                                totalBytes += n
+                            }
+                            count = 1
+                        }
+                    }
+                }
+                else -> {
+                    // ZIP / APK / XAPK / APKS: reading every entry triggers CRC32 verification automatically
+                    openStream(context, entry).use { raw ->
+                        ZipInputStream(BufferedInputStream(raw)).use { zis ->
+                            var ze = zis.nextEntry
+                            while (ze != null) {
+                                count++
+                                while (true) {
+                                    val n = zis.read(scratch)
+                                    if (n <= 0) break
+                                    totalBytes += n
+                                }
+                                zis.closeEntry()
+                                ze = zis.nextEntry
+                            }
+                        }
+                    }
+                }
+            }
+
+            if (count == 0) {
+                ArchiveTestResult(
+                    isValid = false,
+                    entryCount = 0,
+                    totalBytes = 0L,
+                    message = "File tidak berisi data arsip yang valid atau format belum didukung."
+                )
+            } else {
+                ArchiveTestResult(
+                    isValid = true,
+                    entryCount = count,
+                    totalBytes = totalBytes,
+                    message = "Tidak ada kesalahan ditemukan. Arsip utuh dan siap digunakan."
+                )
+            }
+        }.getOrElse { err ->
+            ArchiveTestResult(
+                isValid = false,
+                entryCount = 0,
+                totalBytes = 0L,
+                message = err.localizedMessage?.takeIf { it.isNotBlank() }
+                    ?: "Arsip rusak atau format tidak dapat diuji."
+            )
         }
     }
 

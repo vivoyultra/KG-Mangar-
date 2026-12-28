@@ -1,8 +1,16 @@
 package com.example.ui.screens
 
+import android.Manifest
 import android.content.Intent
+import android.content.pm.PackageManager
+import android.net.Uri
+import android.os.Build
 import android.os.PowerManager
 import android.provider.Settings
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.core.app.NotificationManagerCompat
+import androidx.core.content.ContextCompat
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -37,10 +45,15 @@ import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -54,6 +67,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.example.R
 import com.example.data.model.AppFontStyle
+import com.example.data.model.AppMotionLevel
 import com.example.data.model.AppPreferences
 import com.example.data.model.AppThemeMode
 import com.example.data.model.ServerStatus
@@ -65,6 +79,7 @@ import com.example.ui.theme.CatEmerald
 import com.example.ui.theme.CatRed
 import com.example.ui.theme.LocalGlassTokens
 import com.example.ui.theme.fontFamilyFor
+import com.example.ui.theme.gsapReveal
 
 @Composable
 fun SettingsScreen(
@@ -79,6 +94,7 @@ fun SettingsScreen(
     onToggleGlassBlur: (Boolean) -> Unit,
     onToggleSlidingCapsule: (Boolean) -> Unit,
     onSelectFontStyle: (AppFontStyle) -> Unit,
+    onSelectMotionLevel: (AppMotionLevel) -> Unit,
     onRequestAllFilesAccess: () -> Unit,
     onOpenServerSheet: () -> Unit,
     onOpenSafeFolder: () -> Unit,
@@ -86,14 +102,62 @@ fun SettingsScreen(
 ) {
     val tokens = LocalGlassTokens.current
     val context = LocalContext.current
+    val lifecycleOwner = LocalLifecycleOwner.current
     var showThemeDialog by remember { mutableStateOf(false) }
     var showFontDialog by remember { mutableStateOf(false) }
+    var showMotionDialog by remember { mutableStateOf(false) }
     var showBatteryTips by remember { mutableStateOf(false) }
-    val isBatteryUnrestricted = remember {
+    var permRefreshTick by remember { mutableIntStateOf(0) }
+
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                permRefreshTick++
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
+
+    val notifPermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission()
+    ) { permRefreshTick++ }
+
+    val cameraPermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission()
+    ) { permRefreshTick++ }
+
+    val isBatteryUnrestricted = remember(permRefreshTick) {
         runCatching {
             val pm = context.getSystemService(PowerManager::class.java)
             pm?.isIgnoringBatteryOptimizations(context.packageName) == true
         }.getOrDefault(false)
+    }
+    val hasNotificationAccess = remember(permRefreshTick) {
+        val systemEnabled = runCatching {
+            NotificationManagerCompat.from(context).areNotificationsEnabled()
+        }.getOrDefault(true)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            systemEnabled && ContextCompat.checkSelfPermission(
+                context,
+                Manifest.permission.POST_NOTIFICATIONS
+            ) == PackageManager.PERMISSION_GRANTED
+        } else {
+            systemEnabled
+        }
+    }
+    val hasInstallUnknownApps = remember(permRefreshTick) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            runCatching { context.packageManager.canRequestPackageInstalls() }.getOrDefault(false)
+        } else {
+            true
+        }
+    }
+    val hasCameraAccess = remember(permRefreshTick) {
+        ContextCompat.checkSelfPermission(
+            context,
+            Manifest.permission.CAMERA
+        ) == PackageManager.PERMISSION_GRANTED
     }
 
     Box(modifier = modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
@@ -108,7 +172,8 @@ fun SettingsScreen(
                 Text(
                     text = stringResource(R.string.settings_title),
                     style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold),
-                    color = tokens.textPrimary
+                    color = tokens.textPrimary,
+                    modifier = Modifier.gsapReveal(0)
                 )
             }
 
@@ -117,7 +182,9 @@ fun SettingsScreen(
                 GlassCard(
                     shape = RoundedCornerShape(24.dp),
                     contentPadding = 0.dp,
-                    modifier = Modifier.fillMaxWidth()
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .gsapReveal(1)
                 ) {
                     Column(modifier = Modifier.fillMaxWidth()) {
                         SettingsValueRow(
@@ -163,10 +230,108 @@ fun SettingsScreen(
                         )
                         GlassDivider()
                         SettingsValueRow(
+                            label = "Tingkat Animasi",
+                            value = preferences.motionLevel.label,
+                            testTag = "setting_motion_level",
+                            onClick = { showMotionDialog = true }
+                        )
+                        GlassDivider()
+                        SettingsValueRow(
                             label = stringResource(R.string.settings_font_style),
                             value = preferences.fontStyle.label,
                             testTag = "setting_font_style",
                             onClick = { showFontDialog = true }
+                        )
+                    }
+                }
+            }
+
+            // Permissions status card (auto-refreshes when returning from HP Settings)
+            item(key = "settings_permissions_title") {
+                Text(
+                    text = "Izin Aplikasi",
+                    style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                    color = tokens.textPrimary,
+                    modifier = Modifier
+                        .padding(start = 4.dp, top = 4.dp)
+                        .gsapReveal(2)
+                )
+            }
+            item(key = "settings_permissions_card") {
+                GlassCard(
+                    shape = RoundedCornerShape(24.dp),
+                    contentPadding = 0.dp,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .gsapReveal(3)
+                ) {
+                    Column(modifier = Modifier.fillMaxWidth()) {
+                        SettingsValueRow(
+                            label = "Akses Semua File",
+                            value = if (hasAllFilesAccess) "Aktif" else "Izinkan",
+                            valueColor = if (hasAllFilesAccess) CatEmerald else tokens.accent,
+                            testTag = "setting_storage_access",
+                            onClick = onRequestAllFilesAccess
+                        )
+                        GlassDivider()
+                        SettingsValueRow(
+                            label = "Notifikasi",
+                            value = if (hasNotificationAccess) "Aktif" else "Izinkan",
+                            valueColor = if (hasNotificationAccess) CatEmerald else tokens.accent,
+                            testTag = "setting_notification_access",
+                            onClick = {
+                                if (!hasNotificationAccess && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                                    notifPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                                } else {
+                                    val intent = Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).apply {
+                                        putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName)
+                                        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                                    }
+                                    runCatching { context.startActivity(intent) }.onFailure {
+                                        runCatching {
+                                            context.startActivity(
+                                                Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:${context.packageName}"))
+                                                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        )
+                        GlassDivider()
+                        SettingsValueRow(
+                            label = "Instal APK Tidak Dikenal",
+                            value = if (hasInstallUnknownApps) "Aktif" else "Izinkan",
+                            valueColor = if (hasInstallUnknownApps) CatEmerald else tokens.accent,
+                            testTag = "setting_install_apk_access",
+                            onClick = {
+                                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                                    val intent = Intent(
+                                        Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
+                                        Uri.parse("package:${context.packageName}")
+                                    ).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                                    runCatching { context.startActivity(intent) }
+                                }
+                            }
+                        )
+                        GlassDivider()
+                        SettingsValueRow(
+                            label = "Kamera (Pemindai QR)",
+                            value = if (hasCameraAccess) "Aktif" else "Izinkan",
+                            valueColor = if (hasCameraAccess) CatEmerald else tokens.accent,
+                            testTag = "setting_camera_access",
+                            onClick = {
+                                if (!hasCameraAccess) {
+                                    cameraPermissionLauncher.launch(Manifest.permission.CAMERA)
+                                } else {
+                                    runCatching {
+                                        context.startActivity(
+                                            Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:${context.packageName}"))
+                                                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                                        )
+                                    }
+                                }
+                            }
                         )
                     }
                 }
@@ -177,17 +342,11 @@ fun SettingsScreen(
                 GlassCard(
                     shape = RoundedCornerShape(24.dp),
                     contentPadding = 0.dp,
-                    modifier = Modifier.fillMaxWidth()
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .gsapReveal(4)
                 ) {
                     Column(modifier = Modifier.fillMaxWidth()) {
-                        SettingsValueRow(
-                            label = "Akses Penyimpanan",
-                            value = if (hasAllFilesAccess) "Aktif" else "Belum diizinkan",
-                            valueColor = if (hasAllFilesAccess) CatEmerald else tokens.accent,
-                            testTag = "setting_storage_access",
-                            onClick = onRequestAllFilesAccess
-                        )
-                        GlassDivider()
                         SettingsValueRow(
                             label = stringResource(R.string.settings_background_protection),
                             value = if (isBatteryUnrestricted) "Aktif" else "Optimalkan",
@@ -341,6 +500,53 @@ fun SettingsScreen(
             },
             confirmButton = {
                 TextButton(onClick = { showFontDialog = false }) { Text("Tutup") }
+            }
+        )
+    }
+
+    if (showMotionDialog) {
+        FocusedGlassDialog(
+            onDismissRequest = { showMotionDialog = false },
+            title = { Text("Tingkat Animasi") },
+            content = {
+                AppMotionLevel.entries.forEach { level ->
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(12.dp))
+                            .clickable {
+                                onSelectMotionLevel(level)
+                                showMotionDialog = false
+                            }
+                            .padding(vertical = 8.dp, horizontal = 4.dp)
+                            .testTag("motion_level_${level.key}"),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        RadioButton(
+                            selected = preferences.motionLevel == level,
+                            onClick = {
+                                onSelectMotionLevel(level)
+                                showMotionDialog = false
+                            }
+                        )
+                        Spacer(Modifier.width(8.dp))
+                        Column {
+                            Text(
+                                text = level.label,
+                                style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
+                                color = tokens.textPrimary
+                            )
+                            Text(
+                                text = level.subtitle,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = tokens.textSecondary
+                            )
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { showMotionDialog = false }) { Text("Tutup") }
             }
         )
     }

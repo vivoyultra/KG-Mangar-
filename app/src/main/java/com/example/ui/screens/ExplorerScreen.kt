@@ -21,8 +21,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
-import androidx.compose.foundation.lazy.grid.items
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.grid.itemsIndexed as gridItemsIndexed
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -81,19 +80,22 @@ import com.example.data.model.FileEntry
 import com.example.data.model.PendingClipboardMode
 import com.example.data.model.SortDirection
 import com.example.data.model.SortOption
+import com.example.data.repository.MediaAndArchiveEngine
+import com.example.ui.components.FileContextMenuHost
 import com.example.ui.components.FileGridCard
+import com.example.ui.components.FileMenuActions
 import com.example.ui.components.FileRowCard
 import com.example.ui.components.FocusedGlassDialog
 import com.example.ui.components.GlassBackHeader
 import com.example.ui.components.GlassCard
-import com.example.ui.components.focusedGlassSurfaceColor
+import com.example.ui.components.rememberFileContextMenuController
 import com.example.ui.state.ExplorerUiState
 import com.example.ui.theme.CatAmber
 import com.example.ui.theme.CatEmerald
 import com.example.ui.theme.CatRed
 import com.example.ui.theme.LocalGlassTokens
-import com.example.util.formatFileSize
-import com.example.util.formatTimestamp
+import com.example.ui.theme.gsapReveal
+import com.example.ui.theme.gsapScrollReveal
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -122,21 +124,20 @@ fun ExplorerScreen(
     onTrashEntries: (List<FileEntry>) -> Unit,
     onSafeVaultEntries: (List<FileEntry>) -> Unit,
     onZipEntries: (List<FileEntry>, String) -> Unit,
-    onExtractArchive: (FileEntry) -> Unit,
     onShareEntries: (List<FileEntry>) -> Unit,
-    onOpenWithSystem: (FileEntry) -> Unit,
     onOpenServerSheet: () -> Unit,
+    fileMenuActions: FileMenuActions,
     modifier: Modifier = Modifier
 ) {
     val tokens = LocalGlassTokens.current
+    val menuController = rememberFileContextMenuController()
     var showSortDialog by remember { mutableStateOf(false) }
     var showNewFolderDialog by remember { mutableStateOf(false) }
     var showZipDialog by remember { mutableStateOf<List<FileEntry>?>(null) }
-    var actionTarget by remember { mutableStateOf<FileEntry?>(null) }
-    var renameTarget by remember { mutableStateOf<FileEntry?>(null) }
-    var infoTarget by remember { mutableStateOf<FileEntry?>(null) }
+    var isSelectModeExplicit by remember { mutableStateOf(false) }
 
     val hasContent = hasAllFilesAccess || state.currentPath != null
+    val isSelectionMode = isSelectModeExplicit || state.selectedIds.isNotEmpty()
     val selectedEntries = remember(state.selectedIds, state.entries) {
         state.entries.filter { it.id in state.selectedIds }
     }
@@ -149,11 +150,36 @@ fun ExplorerScreen(
         ) {
             GlassBackHeader(
                 title = if (hasContent) state.currentTitle else stringResource(R.string.files_pick_folder),
-                onBack = onBack,
+                onBack = {
+                    if (isSelectionMode) {
+                        isSelectModeExplicit = false
+                        onClearSelection()
+                    } else {
+                        onBack()
+                    }
+                },
                 trailing = {
-                    if (hasContent && state.selectedIds.isNotEmpty()) {
-                        TextButton(onClick = onClearSelection) {
-                            Text("${state.selectedIds.size} dipilih", color = tokens.accent)
+                    if (hasContent) {
+                        if (isSelectionMode) {
+                            TextButton(
+                                onClick = {
+                                    isSelectModeExplicit = false
+                                    onClearSelection()
+                                },
+                                modifier = Modifier.testTag("explorer_selection_done")
+                            ) {
+                                Text(
+                                    text = if (state.selectedIds.isNotEmpty()) "${state.selectedIds.size} dipilih · Batal" else "Selesai",
+                                    color = tokens.accent
+                                )
+                            }
+                        } else {
+                            TextButton(
+                                onClick = { isSelectModeExplicit = true },
+                                modifier = Modifier.testTag("explorer_select_mode_button")
+                            ) {
+                                Text("Pilih", color = tokens.accent, fontWeight = FontWeight.SemiBold)
+                            }
                         }
                     }
                 }
@@ -295,7 +321,8 @@ fun ExplorerScreen(
                     GlassCard(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(horizontal = 20.dp, vertical = 6.dp),
+                            .padding(horizontal = 20.dp, vertical = 6.dp)
+                            .gsapReveal(index = 0, slideYDp = 12.dp, durationMs = 300),
                         shape = RoundedCornerShape(18.dp),
                         contentPadding = 12.dp
                     ) {
@@ -332,7 +359,8 @@ fun ExplorerScreen(
                     GlassCard(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(horizontal = 20.dp, vertical = 6.dp),
+                            .padding(horizontal = 20.dp, vertical = 6.dp)
+                            .gsapReveal(index = 0, slideYDp = 10.dp, durationMs = 280),
                         shape = RoundedCornerShape(18.dp),
                         contentPadding = 6.dp
                     ) {
@@ -390,20 +418,25 @@ fun ExplorerScreen(
                             verticalArrangement = Arrangement.spacedBy(10.dp),
                             modifier = Modifier.fillMaxSize()
                         ) {
-                            items(
+                            gridItemsIndexed(
                                 items = state.entries,
-                                key = { it.id },
-                                contentType = { if (it.isDirectory) "dir_grid" else if (it.isImage) "img_grid" else "file_grid" }
-                            ) { entry ->
+                                key = { _, it -> it.id },
+                                contentType = { _, it -> if (it.isDirectory) "dir_grid" else if (it.isImage) "img_grid" else "file_grid" }
+                            ) { idx, entry ->
                                 val isSelected = entry.id in state.selectedIds
                                 FileGridCard(
                                     entry = entry,
                                     isSelected = isSelected,
                                     onClick = {
-                                        if (state.selectedIds.isNotEmpty()) onToggleSelect(entry)
-                                        else onEntryClick(entry)
+                                        when {
+                                            isSelectionMode -> onToggleSelect(entry)
+                                            MediaAndArchiveEngine.isZipContainer(entry) -> menuController.openSingleTap(entry)
+                                            else -> onEntryClick(entry)
+                                        }
                                     },
-                                    onMoreClick = { actionTarget = entry }
+                                    onLongClick = { menuController.openLongPress(entry) },
+                                    onMoreClick = { menuController.openLongPress(entry) },
+                                    modifier = Modifier.gsapScrollReveal(index = idx)
                                 )
                             }
                         }
@@ -414,22 +447,26 @@ fun ExplorerScreen(
                             verticalArrangement = Arrangement.spacedBy(10.dp),
                             modifier = Modifier.fillMaxSize()
                         ) {
-                            items(
+                            itemsIndexed(
                                 items = state.entries,
-                                key = { it.id },
-                                contentType = { if (it.isDirectory) "dir_row" else if (it.isImage) "img_row" else "file_row" }
-                            ) { entry ->
+                                key = { _, it -> it.id },
+                                contentType = { _, it -> if (it.isDirectory) "dir_row" else if (it.isImage) "img_row" else "file_row" }
+                            ) { idx, entry ->
                                 val isSelected = entry.id in state.selectedIds
                                 FileRowCard(
                                     entry = entry,
                                     isSelected = isSelected,
-                                    isSelectionMode = state.selectedIds.isNotEmpty(),
+                                    isSelectionMode = isSelectionMode,
                                     onClick = {
-                                        if (state.selectedIds.isNotEmpty()) onToggleSelect(entry)
-                                        else onEntryClick(entry)
+                                        when {
+                                            isSelectionMode -> onToggleSelect(entry)
+                                            MediaAndArchiveEngine.isZipContainer(entry) -> menuController.openSingleTap(entry)
+                                            else -> onEntryClick(entry)
+                                        }
                                     },
-                                    onLongClick = { onToggleSelect(entry) },
-                                    onMoreClick = { actionTarget = entry }
+                                    onLongClick = { menuController.openLongPress(entry) },
+                                    onMoreClick = { menuController.openLongPress(entry) },
+                                    modifier = Modifier.gsapScrollReveal(index = idx)
                                 )
                             }
                         }
@@ -467,22 +504,7 @@ fun ExplorerScreen(
         )
     }
 
-    // Rename dialog
-    renameTarget?.let { target ->
-        TextInputDialog(
-            title = "Ganti Nama",
-            initialValue = target.name,
-            placeholder = "Nama baru",
-            confirmLabel = "Simpan",
-            onDismiss = { renameTarget = null },
-            onConfirm = { name ->
-                renameTarget = null
-                onRenameEntry(target, name)
-            }
-        )
-    }
-
-    // ZIP dialog
+    // ZIP dialog (multi-select batch bar)
     showZipDialog?.let { targets ->
         TextInputDialog(
             title = "Kompres ke ZIP",
@@ -497,96 +519,11 @@ fun ExplorerScreen(
         )
     }
 
-    // Info dialog
-    infoTarget?.let { item ->
-        FocusedGlassDialog(
-            onDismissRequest = { infoTarget = null },
-            title = { Text("Detail File") },
-            content = {
-                InfoLine("Nama", item.name)
-                InfoLine("Ukuran", if (item.isDirectory) "${item.childCount} item" else formatFileSize(item.sizeBytes))
-                InfoLine("Tipe", item.mimeType)
-                InfoLine("Diubah", formatTimestamp(item.lastModified))
-                InfoLine("Lokasi", item.path)
-            },
-            confirmButton = {
-                TextButton(onClick = { infoTarget = null }) { Text("Tutup") }
-            }
-        )
-    }
-
-    // File action bottom sheet
-    actionTarget?.let { entry ->
-        val sheetTokens = LocalGlassTokens.current
-        ModalBottomSheet(
-            onDismissRequest = { actionTarget = null },
-            scrimColor = Color.Transparent,
-            containerColor = com.example.ui.components.focusedGlassSurfaceColor(sheetTokens.isDark),
-            tonalElevation = 0.dp,
-            shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp)
-        ) {
-            Column(modifier = Modifier.fillMaxWidth().padding(bottom = 24.dp)) {
-                Text(
-                    text = entry.name,
-                    style = MaterialTheme.typography.titleMedium,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.padding(horizontal = 24.dp, vertical = 8.dp)
-                )
-                SheetActionRow(Icons.Rounded.Info, "Pilih item ini") {
-                    actionTarget = null
-                    onToggleSelect(entry)
-                }
-                if (!entry.isDirectory) {
-                    SheetActionRow(Icons.Rounded.FolderOpen, "Buka dengan aplikasi lain") {
-                        actionTarget = null
-                        onOpenWithSystem(entry)
-                    }
-                    SheetActionRow(Icons.Rounded.Share, "Bagikan") {
-                        actionTarget = null
-                        onShareEntries(listOf(entry))
-                    }
-                }
-                SheetActionRow(Icons.Rounded.DriveFileRenameOutline, "Ganti nama") {
-                    actionTarget = null
-                    renameTarget = entry
-                }
-                SheetActionRow(Icons.Rounded.ContentCopy, "Salin") {
-                    actionTarget = null
-                    onCopyEntries(listOf(entry))
-                }
-                SheetActionRow(Icons.Rounded.DriveFileMove, "Pindahkan") {
-                    actionTarget = null
-                    onMoveEntries(listOf(entry))
-                }
-                if (entry.extension == "zip") {
-                    SheetActionRow(Icons.Rounded.Unarchive, "Ekstrak ZIP", CatEmerald) {
-                        actionTarget = null
-                        onExtractArchive(entry)
-                    }
-                } else {
-                    SheetActionRow(Icons.Rounded.Archive, "Kompres ke ZIP", CatEmerald) {
-                        actionTarget = null
-                        showZipDialog = listOf(entry)
-                    }
-                }
-                if (!entry.isDirectory) {
-                    SheetActionRow(Icons.Rounded.Lock, "Pindahkan ke Folder Aman", CatAmber) {
-                        actionTarget = null
-                        onSafeVaultEntries(listOf(entry))
-                    }
-                }
-                SheetActionRow(Icons.Rounded.Info, "Info detail") {
-                    actionTarget = null
-                    infoTarget = entry
-                }
-                SheetActionRow(Icons.Rounded.DeleteOutline, "Pindahkan ke Sampah", CatRed) {
-                    actionTarget = null
-                    onTrashEntries(listOf(entry))
-                }
-            }
-        }
-    }
+    // Unified ZArchiver-style single-tap (APK & archive) + long-press (all files) menu cards
+    FileContextMenuHost(
+        controller = menuController,
+        actions = fileMenuActions
+    )
 }
 
 @Composable

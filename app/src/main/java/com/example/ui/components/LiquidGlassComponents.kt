@@ -108,33 +108,27 @@ import kotlin.math.roundToInt
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import com.example.R
+import com.example.data.model.AppMotionLevel
 import com.example.data.model.AppThemeMode
 import com.example.data.model.NavTab
+import com.example.ui.theme.KgMotion
 import com.example.ui.theme.LocalGlassTokens
+import com.example.ui.theme.LocalMotionLevel
+import com.example.ui.theme.gsapPressScale
+import com.example.ui.theme.gsapReveal
 
 /**
- * Ultra-lightweight GPU-only entrance animation (alpha + gentle slide).
- * Short timing avoids fighting tab transitions while keeping motion crisp.
+ * GSAP-inspired GPU-only entrance animation (Power4 / Expo Out stagger).
+ * Respects LocalMotionLevel automatically.
  */
 @Composable
-fun Modifier.softEntrance(index: Int = 0): Modifier {
-    val progress = remember { Animatable(0f) }
-    val density = LocalDensity.current
-    val slidePx = remember(density) { with(density) { 8.dp.toPx() } }
-    LaunchedEffect(Unit) {
-        val delayMs = (index.coerceIn(0, 4) * 18L)
-        if (delayMs > 0L) delay(delayMs)
-        progress.animateTo(
-            targetValue = 1f,
-            animationSpec = tween(durationMillis = 190, easing = FastOutSlowInEasing)
-        )
-    }
-    return this.graphicsLayer {
-        val v = progress.value
-        alpha = v
-        translationY = (1f - v) * slidePx
-    }
-}
+fun Modifier.softEntrance(index: Int = 0): Modifier = this.gsapReveal(
+    index = index,
+    slideYDp = 16.dp,
+    startScale = 0.972f,
+    durationMs = 390,
+    staggerMs = 36L
+)
 
 @Composable
 fun LiquidGlassBackground(
@@ -215,9 +209,11 @@ fun GlassCard(
         BorderStroke(1.dp, tokens.cardBorderBrush)
     }
     val shadowColor = if (tokens.isDark) Color(0x2E000000) else Color(0x163B5199)
+    val interactionSource = remember { MutableInteractionSource() }
+    val pressMod = if (onClick != null) Modifier.gsapPressScale(interactionSource, pressedScale = 0.972f) else Modifier
     val clickableMod = if (onClick != null) {
         Modifier.clickable(
-            interactionSource = remember { MutableInteractionSource() },
+            interactionSource = interactionSource,
             indication = ripple(color = tokens.accent.copy(alpha = 0.25f)),
             onClick = onClick
         )
@@ -225,6 +221,7 @@ fun GlassCard(
 
     Box(
         modifier = modifier
+            .then(pressMod)
             .shadow(
                 elevation = if (tokens.enableBlur) 3.dp else 1.dp,
                 shape = shape,
@@ -325,12 +322,24 @@ fun FocusedGlassDialog(
             window?.clearFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND)
         }
 
-        val entrance = remember { Animatable(0f) }
-        LaunchedEffect(Unit) {
-            entrance.animateTo(
-                targetValue = 1f,
-                animationSpec = tween(durationMillis = 180, easing = FastOutSlowInEasing)
-            )
+        val motionLevel = LocalMotionLevel.current
+        val density = LocalDensity.current
+        val slidePx = remember(density, motionLevel) {
+            with(density) { (18.dp * KgMotion.slideScaleFor(motionLevel)).toPx() }
+        }
+        val entrance = remember { Animatable(if (motionLevel == AppMotionLevel.OFF) 1f else 0f) }
+        LaunchedEffect(motionLevel) {
+            if (motionLevel == AppMotionLevel.OFF) {
+                entrance.snapTo(1f)
+            } else {
+                entrance.animateTo(
+                    targetValue = 1f,
+                    animationSpec = tween(
+                        durationMillis = KgMotion.durationFor(motionLevel, 320),
+                        easing = KgMotion.ExpoOut
+                    )
+                )
+            }
         }
 
         Box(
@@ -352,8 +361,10 @@ fun FocusedGlassDialog(
                     .graphicsLayer {
                         val v = entrance.value
                         alpha = v
-                        scaleX = 0.94f + 0.06f * v
-                        scaleY = 0.94f + 0.06f * v
+                        val s = if (motionLevel == AppMotionLevel.OFF) 1f else 0.92f + 0.08f * v
+                        scaleX = s
+                        scaleY = s
+                        translationY = (1f - v) * slidePx
                     }
                     .shadow(
                         elevation = 24.dp,
@@ -438,12 +449,23 @@ fun FocusedGlassDropdownMenu(
         onDismissRequest = onDismissRequest,
         properties = PopupProperties(focusable = true)
     ) {
-        val entrance = remember { Animatable(0f) }
-        LaunchedEffect(Unit) {
-            entrance.animateTo(
-                targetValue = 1f,
-                animationSpec = tween(durationMillis = 160, easing = FastOutSlowInEasing)
-            )
+        val motionLevel = LocalMotionLevel.current
+        val liftPx = remember(density, motionLevel) {
+            with(density) { (10.dp * KgMotion.slideScaleFor(motionLevel)).toPx() }
+        }
+        val entrance = remember { Animatable(if (motionLevel == AppMotionLevel.OFF) 1f else 0f) }
+        LaunchedEffect(motionLevel) {
+            if (motionLevel == AppMotionLevel.OFF) {
+                entrance.snapTo(1f)
+            } else {
+                entrance.animateTo(
+                    targetValue = 1f,
+                    animationSpec = tween(
+                        durationMillis = KgMotion.durationFor(motionLevel, 280),
+                        easing = KgMotion.ExpoOut
+                    )
+                )
+            }
         }
         Column(
             modifier = modifier
@@ -451,8 +473,10 @@ fun FocusedGlassDropdownMenu(
                 .graphicsLayer {
                     val v = entrance.value
                     alpha = v
-                    scaleX = 0.92f + 0.08f * v
-                    scaleY = 0.92f + 0.08f * v
+                    val s = if (motionLevel == AppMotionLevel.OFF) 1f else 0.90f + 0.10f * v
+                    scaleX = s
+                    scaleY = s
+                    translationY = -(1f - v) * liftPx
                     transformOrigin = TransformOrigin(1f, 0f)
                 }
                 .shadow(
@@ -810,15 +834,21 @@ fun FloatingGlassNavBar(
                     .border(trackBorder, trackShape)
             )
 
+            val motionLevel = LocalMotionLevel.current
             val restOffsetPx = selectedIndex * tabWidthPx
-            LaunchedEffect(restOffsetPx, enableSlidingCapsule, isFloating, tabWidthPx) {
-                if (!didInitOffset || !enableSlidingCapsule) {
+            LaunchedEffect(restOffsetPx, enableSlidingCapsule, isFloating, tabWidthPx, motionLevel) {
+                if (!didInitOffset || !enableSlidingCapsule || motionLevel == AppMotionLevel.OFF) {
                     capsuleOffsetAnim.snapTo(restOffsetPx)
                     didInitOffset = true
                 } else if (!isFloating) {
+                    // Single source of truth for silky GSAP Expo/Power tap-only capsule glide
                     capsuleOffsetAnim.animateTo(
                         targetValue = restOffsetPx,
-                        animationSpec = spring(dampingRatio = 0.84f, stiffness = Spring.StiffnessMediumLow)
+                        animationSpec = if (motionLevel == AppMotionLevel.SMOOTH) {
+                            tween(durationMillis = 220, easing = KgMotion.Power3Out)
+                        } else {
+                            spring(dampingRatio = 0.78f, stiffness = 340f)
+                        }
                     )
                 }
             }
@@ -838,17 +868,17 @@ fun FloatingGlassNavBar(
                             var activeHover = downIndex
                             var activatedFloat = false
 
-                            // Delay float inflation briefly (~115ms) so normal quick taps glide smoothly
+                            // Delay float inflation (~175ms) so normal quick taps never trigger jittery hold swell
                             val holdJob = if (enableSlidingCapsule) {
                                 scope.launch {
-                                    delay(115L)
+                                    delay(175L)
                                     if (!activatedFloat) {
                                         activatedFloat = true
                                         isFloating = true
                                         hoveredIndex = downIndex
                                         capsuleOffsetAnim.animateTo(
                                             targetValue = (downIndex * tabWidthPx).coerceIn(0f, maxOffsetPx),
-                                            animationSpec = spring(dampingRatio = 0.86f, stiffness = 900f)
+                                            animationSpec = spring(dampingRatio = 0.84f, stiffness = 620f)
                                         )
                                         haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                     }
@@ -893,11 +923,12 @@ fun FloatingGlassNavBar(
                                 holdJob?.cancel()
                                 val targetIndex = if (enableSlidingCapsule && movedBeyondSlop) activeHover else downIndex
                                 onSelectTab(tabs[targetIndex])
-                                if (enableSlidingCapsule) {
+                                // Only animate settle directly when releasing from drag/hold on the SAME tab
+                                if (enableSlidingCapsule && activatedFloat && targetIndex == selectedIndex) {
                                     scope.launch {
                                         capsuleOffsetAnim.animateTo(
                                             targetValue = (targetIndex * tabWidthPx).coerceIn(0f, maxOffsetPx),
-                                            animationSpec = spring(dampingRatio = 0.84f, stiffness = Spring.StiffnessMediumLow)
+                                            animationSpec = spring(dampingRatio = 0.78f, stiffness = 340f)
                                         )
                                     }
                                 }
@@ -909,16 +940,22 @@ fun FloatingGlassNavBar(
                         }
                     }
             ) {
-                // Active / Floating Crystal-Clear Transparent Lens Capsule (100% GPU-only movement & scale!)
+                // Active / Floating Crystal-Clear Transparent Lens Capsule (100% GPU-only movement & fluid stretch!)
                 val isLensActive = isFloating && enableSlidingCapsule
                 Box(
                     modifier = Modifier
                         .width(tabWidthDp)
                         .fillMaxHeight()
                         .graphicsLayer {
-                            translationX = if (enableSlidingCapsule) capsuleOffsetAnim.value else restOffsetPx
-                            scaleX = capsuleScaleXState.value
-                            scaleY = capsuleScaleYState.value
+                            val currentX = if (enableSlidingCapsule) capsuleOffsetAnim.value else restOffsetPx
+                            val travelFrac = if (enableSlidingCapsule && !isFloating && tabWidthPx > 0f) {
+                                (abs(restOffsetPx - currentX) / tabWidthPx).coerceIn(0f, 1f)
+                            } else 0f
+                            val glideStretchX = 1f + travelFrac * 0.08f
+                            val glideCompressY = 1f - travelFrac * 0.03f
+                            translationX = currentX
+                            scaleX = capsuleScaleXState.value * glideStretchX
+                            scaleY = capsuleScaleYState.value * glideCompressY
                             translationY = 0f
                             shadowElevation = 0f
                             shape = capsuleShape

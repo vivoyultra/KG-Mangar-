@@ -11,6 +11,8 @@ import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.Canvas
@@ -82,8 +84,12 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.data.media.MusicPlayerState
+import com.example.data.model.AppMotionLevel
 import com.example.ui.theme.CatPink
+import com.example.ui.theme.KgMotion
 import com.example.ui.theme.LocalGlassTokens
+import com.example.ui.theme.LocalMotionLevel
+import com.example.ui.theme.gsapReveal
 
 @Composable
 fun FloatingMusicPlayerBar(
@@ -96,12 +102,21 @@ fun FloatingMusicPlayerBar(
     onNext: () -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val motionLevel = LocalMotionLevel.current
     AnimatedVisibility(
         visible = state.isVisible && state.currentTrack != null,
-        enter = fadeIn(tween(220, easing = FastOutSlowInEasing)) +
-            slideInVertically(tween(240, easing = FastOutSlowInEasing)) { it / 2 },
-        exit = fadeOut(tween(150, easing = FastOutSlowInEasing)) +
-            slideOutVertically(tween(180, easing = FastOutSlowInEasing)) { it / 2 },
+        enter = fadeIn(tween(KgMotion.durationFor(motionLevel, 280), easing = KgMotion.Power3Out)) +
+            slideInVertically(tween(KgMotion.durationFor(motionLevel, 340), easing = KgMotion.ExpoOut)) { it / 2 } +
+            scaleIn(
+                initialScale = if (motionLevel == AppMotionLevel.OFF) 1f else 0.94f,
+                animationSpec = tween(KgMotion.durationFor(motionLevel, 320), easing = KgMotion.ExpoOut)
+            ),
+        exit = fadeOut(tween(KgMotion.durationFor(motionLevel, 160), easing = KgMotion.Power2Out)) +
+            slideOutVertically(tween(KgMotion.durationFor(motionLevel, 200), easing = KgMotion.Power2Out)) { it / 2 } +
+            scaleOut(
+                targetScale = if (motionLevel == AppMotionLevel.OFF) 1f else 0.95f,
+                animationSpec = tween(KgMotion.durationFor(motionLevel, 180), easing = KgMotion.Power2Out)
+            ),
         modifier = modifier
             .fillMaxWidth()
             .navigationBarsPadding()
@@ -443,6 +458,7 @@ fun FullMusicPlayerDialog(
                 Box(
                     modifier = Modifier
                         .size(180.dp)
+                        .gsapReveal(index = 0, slideYDp = 14.dp, startScale = 0.92f, durationMs = 380)
                         .shadow(16.dp, RoundedCornerShape(24.dp), ambientColor = ambientColor.copy(alpha = 0.5f))
                         .clip(RoundedCornerShape(24.dp))
                         .background(
@@ -470,7 +486,10 @@ fun FullMusicPlayerDialog(
                 }
 
                 // Title & Artist
-                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                Column(
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    modifier = Modifier.gsapReveal(index = 1, slideYDp = 10.dp, durationMs = 320, staggerMs = 30L)
+                ) {
                     Text(
                         text = state.displayTitle,
                         style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold),
@@ -490,7 +509,7 @@ fun FullMusicPlayerDialog(
                 }
 
                 // Progress slider & timestamps
-                Column(modifier = Modifier.fillMaxWidth()) {
+                Column(modifier = Modifier.fillMaxWidth().gsapReveal(index = 2, slideYDp = 10.dp, durationMs = 320, staggerMs = 30L)) {
                     Slider(
                         value = sliderValue,
                         onValueChange = {
@@ -528,7 +547,7 @@ fun FullMusicPlayerDialog(
 
                 // Playback controls row
                 Row(
-                    modifier = Modifier.fillMaxWidth(),
+                    modifier = Modifier.fillMaxWidth().gsapReveal(index = 3, slideYDp = 10.dp, durationMs = 320, staggerMs = 30L),
                     horizontalArrangement = Arrangement.SpaceEvenly,
                     verticalAlignment = Alignment.CenterVertically
                 ) {

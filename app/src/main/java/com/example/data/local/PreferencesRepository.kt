@@ -11,6 +11,7 @@ import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.core.stringSetPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import com.example.data.model.AppFontStyle
+import com.example.data.model.AppMotionLevel
 import com.example.data.model.AppPreferences
 import com.example.data.model.AppThemeMode
 import kotlinx.coroutines.flow.Flow
@@ -34,6 +35,7 @@ class PreferencesRepository(private val context: Context) {
         val GLASS_BLUR = booleanPreferencesKey("enable_glass_blur")
         val SLIDING_CAPSULE = booleanPreferencesKey("enable_sliding_capsule")
         val FONT_STYLE = stringPreferencesKey("font_style")
+        val MOTION_LEVEL = stringPreferencesKey("motion_level")
         val SAF_TREE_URIS = stringSetPreferencesKey("saf_tree_uris")
         val FAVORITE_TRACK_IDS = stringSetPreferencesKey("favorite_track_ids")
         val FAVORITE_MEDIA_IDS = stringSetPreferencesKey("favorite_media_ids")
@@ -63,6 +65,7 @@ class PreferencesRepository(private val context: Context) {
                 enableGlassBlur = prefs[Keys.GLASS_BLUR] ?: true,
                 enableSlidingCapsule = prefs[Keys.SLIDING_CAPSULE] ?: true,
                 fontStyle = AppFontStyle.fromKey(prefs[Keys.FONT_STYLE] ?: AppFontStyle.DEFAULT.key),
+                motionLevel = AppMotionLevel.fromKey(prefs[Keys.MOTION_LEVEL]),
                 safTreeUris = prefs[Keys.SAF_TREE_URIS] ?: emptySet(),
                 favoriteTrackIds = prefs[Keys.FAVORITE_TRACK_IDS] ?: emptySet(),
                 favoriteMediaIds = prefs[Keys.FAVORITE_MEDIA_IDS] ?: emptySet(),
@@ -105,6 +108,10 @@ class PreferencesRepository(private val context: Context) {
 
     suspend fun setFontStyle(style: AppFontStyle) {
         context.kgDataStore.edit { it[Keys.FONT_STYLE] = style.key }
+    }
+
+    suspend fun setMotionLevel(level: AppMotionLevel) {
+        context.kgDataStore.edit { it[Keys.MOTION_LEVEL] = level.key }
     }
 
     suspend fun setUpdateSourceUrl(url: String) {

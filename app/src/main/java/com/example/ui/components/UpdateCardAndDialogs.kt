@@ -22,6 +22,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.OpenInNew
 import androidx.compose.material.icons.rounded.AdminPanelSettings
+import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.CloudDownload
 import androidx.compose.material.icons.rounded.DeleteOutline
@@ -283,6 +284,8 @@ fun AdminReleaseDialog(
     feedbackMessage: String?,
     feedbackIsError: Boolean,
     onFetchFromGithub: (String) -> Unit,
+    onInspectApkAndAi: (apkUrl: String, roughNotes: String) -> Unit,
+    onPolishChangelogWithAi: (versionName: String, versionCode: String, apkUrl: String, rawNotes: String) -> Unit,
     onPublish: (versionName: String, versionCode: Int, changelog: String, apkUrl: String, releasePageUrl: String, fileName: String, sizeBytes: Long) -> Unit,
     onClearRelease: () -> Unit,
     onDismiss: () -> Unit
@@ -430,30 +433,84 @@ fun AdminReleaseDialog(
                     )
                 }
 
-                OutlinedTextField(
-                    value = apkUrl,
-                    onValueChange = { apkUrl = it },
-                    label = { Text("Link Unduhan APK (HTTPS)") },
-                    placeholder = { Text("https://.../KG-Manager.apk") },
-                    singleLine = true,
-                    shape = RoundedCornerShape(14.dp),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .testTag("admin_apk_url_input")
-                )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    OutlinedTextField(
+                        value = apkUrl,
+                        onValueChange = { apkUrl = it },
+                        label = { Text("Link Unduhan APK (HTTPS)") },
+                        placeholder = { Text("https://.../KG-Manager.apk") },
+                        singleLine = true,
+                        shape = RoundedCornerShape(14.dp),
+                        modifier = Modifier
+                            .weight(1f)
+                            .testTag("admin_apk_url_input")
+                    )
+                    Button(
+                        onClick = { onInspectApkAndAi(apkUrl.trim(), changelog.trim()) },
+                        enabled = !isBusy && apkUrl.isNotBlank(),
+                        shape = RoundedCornerShape(14.dp),
+                        modifier = Modifier
+                            .height(54.dp)
+                            .testTag("admin_inspect_apk_ai_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.AutoAwesome,
+                            contentDescription = "Baca APK dan isi otomatis dengan AI",
+                            modifier = Modifier.size(18.dp)
+                        )
+                    }
+                }
 
-                OutlinedTextField(
-                    value = changelog,
-                    onValueChange = { changelog = it },
-                    label = { Text("Penjelasan / Catatan Update") },
-                    placeholder = { Text("• Fitur baru...\n• Perbaikan bug...") },
-                    minLines = 3,
-                    maxLines = 6,
-                    shape = RoundedCornerShape(14.dp),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .testTag("admin_changelog_input")
-                )
+                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = "Penjelasan / Catatan Update",
+                            style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                            color = tokens.textSecondary
+                        )
+                        TextButton(
+                            onClick = {
+                                onPolishChangelogWithAi(
+                                    versionName.trim(),
+                                    versionCodeText.trim(),
+                                    apkUrl.trim(),
+                                    changelog.trim()
+                                )
+                            },
+                            enabled = !isBusy && (changelog.isNotBlank() || apkUrl.isNotBlank() || versionName.isNotBlank()),
+                            modifier = Modifier
+                                .minimumInteractiveComponentSize()
+                                .testTag("admin_polish_ai_button")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.AutoAwesome,
+                                contentDescription = null,
+                                modifier = Modifier.size(16.dp)
+                            )
+                            Spacer(Modifier.width(4.dp))
+                            Text("Rapikan AI")
+                        }
+                    }
+                    OutlinedTextField(
+                        value = changelog,
+                        onValueChange = { changelog = it },
+                        placeholder = { Text("Tulis poin kasar atau klik ✨ di samping link APK...") },
+                        minLines = 3,
+                        maxLines = 6,
+                        shape = RoundedCornerShape(14.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("admin_changelog_input")
+                    )
+                }
 
                 if (feedbackMessage != null) {
                     Text(
