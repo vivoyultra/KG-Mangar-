@@ -24,6 +24,9 @@ jobs:
       with:
         gradle-version: 9.3.1
 
+    - name: Print SHA-1
+      run: keytool -list -v -keystore ~/.android/debug.keystore -alias androiddebugkey -storepass android -keypass android
+
     - name: Build Debug APK
       run: gradle assembleDebug --stacktrace
 
@@ -32,3 +35,4 @@ jobs:
       with:
         name: Manajer-KG-debug-apk
         path: app/build/outputs/apk/debug/*.apk
+
