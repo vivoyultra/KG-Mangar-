@@ -35,6 +35,18 @@ fun formatShortDate(millis: Long): String {
     return formatter.format(Date(millis))
 }
 
+fun formatDayMonth(millis: Long): String {
+    if (millis <= 0L) return "Media"
+    val formatter = SimpleDateFormat("d MMMM", Locale("id", "ID"))
+    return formatter.format(Date(millis))
+}
+
+fun formatHourMinute(millis: Long): String {
+    if (millis <= 0L) return "--:--"
+    val formatter = SimpleDateFormat("HH:mm", Locale("id", "ID"))
+    return formatter.format(Date(millis))
+}
+
 fun formatDateGroupHeader(millis: Long): String {
     if (millis <= 0L) return "Tanggal tidak diketahui"
     val calNow = java.util.Calendar.getInstance()

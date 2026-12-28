@@ -50,9 +50,70 @@
         "createdAt",
         "updatedAt"
       ]
+    },
+    "AppReleaseConfig": {
+      "title": "AppReleaseConfig",
+      "description": "Public latest-release announcement published by the KG Manager admin so every installed app automatically shows the update popup without requiring users to enter links.",
+      "type": "object",
+      "properties": {
+        "versionName": {
+          "type": "string",
+          "description": "Semantic version string (e.g. 2.4.0)."
+        },
+        "versionCode": {
+          "type": "integer",
+          "description": "Monotonic integer versionCode (e.g. 4)."
+        },
+        "changelog": {
+          "type": "string",
+          "description": "Human-readable update notes shown in the popup."
+        },
+        "apkUrl": {
+          "type": "string",
+          "description": "Direct HTTPS APK download URL (or empty string)."
+        },
+        "releasePageUrl": {
+          "type": "string",
+          "description": "Optional HTTPS release page fallback URL."
+        },
+        "apkFileName": {
+          "type": "string",
+          "description": "Display filename for downloaded APK."
+        },
+        "apkSizeBytes": {
+          "type": "integer",
+          "description": "APK size in bytes (0 if unknown)."
+        },
+        "updatedBy": {
+          "type": "string",
+          "description": "Firebase Auth UID of the publishing admin."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when the release was published."
+        }
+      },
+      "required": [
+        "versionName",
+        "versionCode",
+        "changelog",
+        "apkUrl",
+        "releasePageUrl",
+        "apkFileName",
+        "apkSizeBytes",
+        "updatedBy",
+        "updatedAt"
+      ]
     }
   },
   "firestore": {
+    "app_config/latest_release": {
+      "schema": {
+        "$ref": "#/entities/AppReleaseConfig"
+      },
+      "description": "Public-read latest app release metadata for automatic startup update popup. Writable strictly by verified admin account."
+    },
     "users/{userId}/backups/{backupId}": {
       "schema": {
         "$ref": "#/entities/BackupItem"

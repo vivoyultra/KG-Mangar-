@@ -7,6 +7,7 @@ import com.example.data.media.KgMusicPlayer
 import com.example.data.repository.CloudBackupRepository
 import com.example.data.repository.StorageRepository
 import com.example.data.server.LocalHttpServer
+import com.example.data.update.AppReleaseRepository
 
 class AppContainer(context: Context) {
     private val appContext = context.applicationContext
@@ -18,6 +19,7 @@ class AppContainer(context: Context) {
         safeVaultDao = database.safeVaultDao()
     )
     val cloudBackupRepository: CloudBackupRepository = CloudBackupRepository(appContext)
+    val appReleaseRepository: AppReleaseRepository = AppReleaseRepository(appContext)
     val localHttpServer: LocalHttpServer = LocalHttpServer()
     val musicPlayer: KgMusicPlayer = KgMusicPlayer(appContext)
 }

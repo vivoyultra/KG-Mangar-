@@ -8,7 +8,9 @@ import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.Immutable
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.staticCompositionLocalOf
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
 import com.example.data.model.AppFontStyle
@@ -32,7 +34,12 @@ data class GlassTokens(
     val orbBottom: Color,
     val accent: Color,
     val textPrimary: Color,
-    val textSecondary: Color
+    val textSecondary: Color,
+    val cardBorderBrush: Brush = Brush.linearGradient(listOf(cardBorderTop, cardBorderBottom)),
+    val capsuleRestFillBrush: Brush = Brush.verticalGradient(listOf(pillCapsuleFill, Color.Transparent, pillCapsuleFill)),
+    val capsuleRestBorderBrush: Brush = Brush.verticalGradient(
+        listOf(pillCapsuleBorder, Color(0x38FFFFFF), pillCapsuleBorder.copy(alpha = 0.78f))
+    )
 )
 
 private val LightGlassTokens = GlassTokens(
@@ -128,20 +135,23 @@ fun KgManagerTheme(
     content: @Composable () -> Unit
 ) {
     val colorScheme = if (darkTheme) KgDarkColorScheme else KgLightColorScheme
-    val baseTokens = if (darkTheme) DarkGlassTokens else LightGlassTokens
-    val glassTokens = baseTokens.copy(
-        enableBlur = enableGlassBlur,
-        cardSurface = if (enableGlassBlur) {
-            baseTokens.cardSurface
-        } else {
-            if (darkTheme) DarkGlassSurfaceSolid else LightGlassSurfaceSolid
-        }
-    )
+    val glassTokens = remember(darkTheme, enableGlassBlur) {
+        val baseTokens = if (darkTheme) DarkGlassTokens else LightGlassTokens
+        baseTokens.copy(
+            enableBlur = enableGlassBlur,
+            cardSurface = if (enableGlassBlur) {
+                baseTokens.cardSurface
+            } else {
+                if (darkTheme) DarkGlassSurfaceSolid else LightGlassSurfaceSolid
+            }
+        )
+    }
+    val typography = remember(fontStyle) { buildKgTypography(fontStyle) }
 
     CompositionLocalProvider(LocalGlassTokens provides glassTokens) {
         MaterialTheme(
             colorScheme = colorScheme,
-            typography = buildKgTypography(fontStyle),
+            typography = typography,
             shapes = KgShapes,
             content = content
         )

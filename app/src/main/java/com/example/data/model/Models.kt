@@ -164,9 +164,11 @@ data class AppPreferences(
     val fontStyle: AppFontStyle = AppFontStyle.DEFAULT,
     val safTreeUris: Set<String> = emptySet(),
     val favoriteTrackIds: Set<String> = emptySet(),
+    val favoriteMediaIds: Set<String> = emptySet(),
     val serverPort: Int = 8080,
     val pinHash: String = "",
-    val pinSalt: String = ""
+    val pinSalt: String = "",
+    val updateSourceUrl: String = ""
 ) {
     val isPinConfigured: Boolean get() = pinHash.isNotEmpty() && pinSalt.isNotEmpty()
 }
@@ -186,4 +188,6 @@ sealed interface OverlayScreen {
     data object Cloud : OverlayScreen
     data object Search : OverlayScreen
     data class Preview(val entry: FileEntry) : OverlayScreen
+    data class ArchiveBrowser(val entry: FileEntry, val autoExtract: Boolean = false) : OverlayScreen
+    data class MediaEditor(val entry: FileEntry, val videoPositionMs: Long = 0L) : OverlayScreen
 }

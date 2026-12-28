@@ -28,10 +28,12 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import kotlinx.coroutines.delay
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -51,13 +53,26 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.example.R
+import com.example.ui.components.AdminReleaseDialog
+import com.example.ui.components.AppUpdateCard
+import com.example.ui.components.AppUpdateUiState
 import com.example.ui.components.GlassCard
-import com.example.ui.components.softEntrance
 import com.example.ui.theme.LocalGlassTokens
 
 @Composable
 fun AboutScreen(
     versionName: String,
+    versionCode: Int,
+    isAdminSignedIn: Boolean,
+    savedGithubUrl: String,
+    updateState: AppUpdateUiState,
+    onCheckUpdateClick: () -> Unit,
+    onAdminClick: () -> Unit,
+    onDismissAdminDialog: () -> Unit,
+    onFetchFromGithub: (String) -> Unit,
+    onPublishRelease: (versionName: String, versionCode: Int, changelog: String, apkUrl: String, releasePageUrl: String, fileName: String, sizeBytes: Long) -> Unit,
+    onClearPublishedRelease: () -> Unit,
+    onOpenAvailableUpdateDialog: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     val tokens = LocalGlassTokens.current
@@ -77,90 +92,69 @@ fun AboutScreen(
                 Text(
                     text = stringResource(R.string.about_title),
                     style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold),
-                    color = tokens.textPrimary,
-                    modifier = Modifier.softEntrance(0)
+                    color = tokens.textPrimary
                 )
             }
 
-            // Simplified info card: Versi only (Root & Server removed per user request)
+            // Version & In-App Update Card (zero-link for users; shield unlocks Admin panel)
             item(key = "about_version_card") {
-                GlassCard(
-                    shape = RoundedCornerShape(24.dp),
-                    contentPadding = 0.dp,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .softEntrance(1)
-                ) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 20.dp, vertical = 18.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween
-                    ) {
-                        Text(
-                            text = stringResource(R.string.about_version),
-                            style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Medium),
-                            color = tokens.textSecondary
-                        )
-                        Text(
-                            text = if (versionName.startsWith("v", ignoreCase = true)) versionName else "v$versionName",
-                            style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
-                            color = tokens.textPrimary
-                        )
-                    }
-                }
+                AppUpdateCard(
+                    versionName = versionName,
+                    isAdminSignedIn = isAdminSignedIn,
+                    updateState = updateState,
+                    onCheckClick = onCheckUpdateClick,
+                    onAdminClick = onAdminClick,
+                    onOpenAvailableUpdate = onOpenAvailableUpdateDialog
+                )
             }
 
             // Taller Developer Hero Banner ("Kagoru Studio") with frame-0 video poster & seamless dark fade
             item(key = "about_dev_banner") {
+                var startVideo by remember { mutableStateOf(false) }
+                LaunchedEffect(Unit) {
+                    // Wait for tab slide/fade to finish so decoder init never drops transition frames
+                    delay(260L)
+                    startVideo = true
+                }
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
                         .height(252.dp)
-                        .softEntrance(2)
                         .clip(RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp, bottomStart = 18.dp, bottomEnd = 18.dp))
-                        .background(if (tokens.isDark) tokens.orbMid else Color.Black)
+                        .background(Color.Black)
                 ) {
-                    // Instant frame-0 poster extracted directly from user's video (eliminates old AI flash)
+                    // Instant frame-0 poster extracted from the 16:9 widescreen black hole video
                     Image(
                         painter = painterResource(id = R.drawable.kagoru_banner),
                         contentDescription = stringResource(R.string.cd_kagoru_banner),
                         contentScale = ContentScale.Crop,
                         modifier = Modifier.fillMaxSize()
                     )
-                    // Seamless center-cropped looping muted video using TextureView
-                    LoopingVideoBackground(
-                        rawResId = R.raw.kagoru_banner_video,
-                        modifier = Modifier.fillMaxSize()
-                    )
-                    // Readability scrim + seamless bottom fade into KG Manager background in dark mode
+                    if (startVideo) {
+                        // Full-bleed looping muted widescreen black hole video using TextureView
+                        LoopingVideoBackground(
+                            rawResId = R.raw.kagoru_banner_video,
+                            modifier = Modifier.fillMaxSize()
+                        )
+                    }
+                    // Minimal bottom readability scrim only — keeps full black hole crisp & bright
                     Box(
                         modifier = Modifier
                             .fillMaxSize()
                             .background(
                                 Brush.verticalGradient(
-                                    colorStops = if (tokens.isDark) {
-                                        arrayOf(
-                                            0.0f to Color(0x14000000),
-                                            0.55f to Color(0x45000000),
-                                            0.84f to tokens.orbMid.copy(alpha = 0.78f),
-                                            1.0f to tokens.orbMid
-                                        )
-                                    } else {
-                                        arrayOf(
-                                            0.0f to Color(0x12000000),
-                                            0.62f to Color(0x40000000),
-                                            1.0f to Color(0xB8080B14)
-                                        )
-                                    }
+                                    colorStops = arrayOf(
+                                        0.0f to Color.Transparent,
+                                        0.62f to Color.Transparent,
+                                        1.0f to Color(0x88000000)
+                                    )
                                 )
                             )
                     )
                     Row(
                         modifier = Modifier
                             .fillMaxSize()
-                            .padding(horizontal = 20.dp, vertical = 20.dp),
+                            .padding(horizontal = 20.dp, vertical = 18.dp),
                         verticalAlignment = Alignment.Bottom,
                         horizontalArrangement = Arrangement.SpaceBetween
                     ) {
@@ -173,7 +167,7 @@ fun AboutScreen(
                                 style = MaterialTheme.typography.headlineSmall.copy(
                                     fontFamily = FontFamily.SansSerif,
                                     fontWeight = FontWeight.Black,
-                                    fontSize = 26.sp,
+                                    fontSize = 24.sp,
                                     letterSpacing = (-0.4).sp
                                 ),
                                 color = Color.White
@@ -190,10 +184,10 @@ fun AboutScreen(
                         }
                         Box(
                             modifier = Modifier
-                                .size(116.dp)
+                                .size(74.dp)
                                 .clip(CircleShape)
                                 .background(Color.Black)
-                                .border(1.2.dp, Color(0x99FFFFFF), CircleShape)
+                                .border(1.dp, Color(0x99FFFFFF), CircleShape)
                         ) {
                             Image(
                                 painter = painterResource(id = R.drawable.kagoru_emblem),
@@ -202,8 +196,8 @@ fun AboutScreen(
                                 modifier = Modifier
                                     .fillMaxSize()
                                     .graphicsLayer {
-                                        scaleX = 1.03f
-                                        scaleY = 1.03f
+                                        scaleX = 1.02f
+                                        scaleY = 1.02f
                                     }
                             )
                         }
@@ -219,17 +213,14 @@ fun AboutScreen(
                         fontFamily = FontFamily.SansSerif,
                         fontWeight = FontWeight.ExtraBold
                     ),
-                    color = tokens.textPrimary,
-                    modifier = Modifier.softEntrance(3)
+                    color = tokens.textPrimary
                 )
             }
             item(key = "about_desc_card") {
                 GlassCard(
                     shape = RoundedCornerShape(24.dp),
                     contentPadding = 20.dp,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .softEntrance(4)
+                    modifier = Modifier.fillMaxWidth()
                 ) {
                     Text(
                         text = stringResource(R.string.about_description_body),
@@ -242,6 +233,23 @@ fun AboutScreen(
                     )
                 }
             }
+        }
+
+        if (updateState.showAdminDialog && isAdminSignedIn) {
+            AdminReleaseDialog(
+                currentVersionName = versionName,
+                currentVersionCode = versionCode,
+                existingRelease = updateState.availableRelease,
+                savedGithubUrl = savedGithubUrl,
+                fetchedDraft = updateState.fetchedAdminDraft,
+                isBusy = updateState.isAdminBusy,
+                feedbackMessage = updateState.adminFeedback,
+                feedbackIsError = updateState.adminFeedbackIsError,
+                onFetchFromGithub = onFetchFromGithub,
+                onPublish = onPublishRelease,
+                onClearRelease = onClearPublishedRelease,
+                onDismiss = onDismissAdminDialog
+            )
         }
     }
 }

@@ -13,6 +13,7 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -64,9 +65,14 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
@@ -102,8 +108,28 @@ fun FloatingMusicPlayerBar(
             .padding(horizontal = 16.dp)
             .padding(bottom = bottomInset)
     ) {
-        val pillShape = RoundedCornerShape(percent = 50)
+        val pillShape = remember { RoundedCornerShape(percent = 50) }
+        val artShape = remember { RoundedCornerShape(12.dp) }
         val ambientColor = Color(state.ambientColorArgb)
+        val pillBgBrush = remember(state.ambientColorArgb) {
+            Brush.horizontalGradient(
+                colorStops = arrayOf(
+                    0.0f to ambientColor.copy(alpha = 0.94f),
+                    0.16f to ambientColor.copy(alpha = 0.62f),
+                    0.34f to Color(0xEE171B22),
+                    0.65f to Color(0xEE11151B),
+                    1.0f to Color(0xF00D1116)
+                )
+            )
+        }
+        val pillBorderBrush = remember {
+            Brush.verticalGradient(
+                colors = listOf(Color(0x9EFFFFFF), Color(0x28FFFFFF), Color(0x62FFFFFF))
+            )
+        }
+        val artBgBrush = remember(state.ambientColorArgb) {
+            Brush.linearGradient(listOf(ambientColor, Color(0xFF1D2330)))
+        }
         val trackArt = remember(state.currentTrack?.id, state.albumArtBytes) {
             state.albumArtBytes?.let { bytes ->
                 runCatching { BitmapFactory.decodeByteArray(bytes, 0, bytes.size)?.asImageBitmap() }.getOrNull()
@@ -121,34 +147,14 @@ fun FloatingMusicPlayerBar(
                     .height(64.dp)
                     .testTag("floating_music_player_pill")
                     .shadow(
-                        elevation = 18.dp,
+                        elevation = 6.dp,
                         shape = pillShape,
-                        ambientColor = Color(0x55000000),
-                        spotColor = Color(0x55000000)
+                        ambientColor = Color(0x40000000),
+                        spotColor = Color(0x40000000)
                     )
                     .clip(pillShape)
-                    .background(
-                        Brush.horizontalGradient(
-                            colorStops = arrayOf(
-                                0.0f to ambientColor.copy(alpha = 0.94f),
-                                0.16f to ambientColor.copy(alpha = 0.62f),
-                                0.34f to Color(0xEE171B22),
-                                0.65f to Color(0xEE11151B),
-                                1.0f to Color(0xF00D1116)
-                            )
-                        )
-                    )
-                    .border(
-                        width = 1.dp,
-                        brush = Brush.verticalGradient(
-                            colors = listOf(
-                                Color(0x9EFFFFFF),
-                                Color(0x28FFFFFF),
-                                Color(0x62FFFFFF)
-                            )
-                        ),
-                        shape = pillShape
-                    )
+                    .background(pillBgBrush)
+                    .border(width = 1.dp, brush = pillBorderBrush, shape = pillShape)
                     .clickable(
                         interactionSource = remember { MutableInteractionSource() },
                         indication = ripple(color = Color.White.copy(alpha = 0.18f)),
@@ -169,12 +175,8 @@ fun FloatingMusicPlayerBar(
                         Box(
                             modifier = Modifier
                                 .fillMaxSize()
-                                .clip(RoundedCornerShape(12.dp))
-                                .background(
-                                    Brush.linearGradient(
-                                        listOf(ambientColor, Color(0xFF1D2330))
-                                    )
-                                ),
+                                .clip(artShape)
+                                .background(artBgBrush),
                             contentAlignment = Alignment.Center
                         ) {
                             if (trackArt != null) {
@@ -274,7 +276,7 @@ fun FloatingMusicPlayerBar(
                     }
                 }
 
-                // Thin bottom progress line hugging the pill rim
+                // Thin bottom progress line driven strictly in GPU draw layer (zero measure/layout ticks!)
                 Box(
                     modifier = Modifier
                         .align(Alignment.BottomStart)
@@ -284,8 +286,11 @@ fun FloatingMusicPlayerBar(
                 ) {
                     Box(
                         modifier = Modifier
-                            .fillMaxHeight()
-                            .fillMaxWidth(state.progress.coerceIn(0f, 1f))
+                            .fillMaxSize()
+                            .graphicsLayer {
+                                transformOrigin = TransformOrigin(0f, 0.5f)
+                                scaleX = state.progress.coerceIn(0f, 1f)
+                            }
                             .background(Color(0xCCFFFFFF))
                     )
                 }
@@ -300,53 +305,79 @@ private fun EqualizerBadge(
     modifier: Modifier = Modifier
 ) {
     val barColor = Color(0xFF47B7FF)
-    val h1: Float
-    val h2: Float
-    val h3: Float
-
+    val badgeBg = Color(0xDE090C12)
     if (isPlaying) {
         val transition = rememberInfiniteTransition(label = "eq_bars")
-        h1 = transition.animateFloat(
+        val h1 = transition.animateFloat(
             initialValue = 0.30f,
             targetValue = 0.90f,
             animationSpec = infiniteRepeatable(tween(420, easing = LinearEasing), RepeatMode.Reverse),
             label = "eq_b1"
-        ).value
-        h2 = transition.animateFloat(
+        )
+        val h2 = transition.animateFloat(
             initialValue = 0.95f,
             targetValue = 0.35f,
             animationSpec = infiniteRepeatable(tween(360, easing = LinearEasing), RepeatMode.Reverse),
             label = "eq_b2"
-        ).value
-        h3 = transition.animateFloat(
+        )
+        val h3 = transition.animateFloat(
             initialValue = 0.45f,
             targetValue = 0.85f,
             animationSpec = infiniteRepeatable(tween(500, easing = LinearEasing), RepeatMode.Reverse),
             label = "eq_b3"
-        ).value
-    } else {
-        h1 = 0.28f
-        h2 = 0.28f
-        h3 = 0.28f
-    }
-
-    Row(
-        modifier = modifier
-            .clip(RoundedCornerShape(6.dp))
-            .background(Color(0xDE090C12))
-            .padding(horizontal = 4.dp, vertical = 2.dp)
-            .height(9.dp),
-        horizontalArrangement = Arrangement.spacedBy(2.dp),
-        verticalAlignment = Alignment.Bottom
-    ) {
-        listOf(h1, h2, h3).forEach { fraction ->
-            Box(
-                modifier = Modifier
-                    .width(2.5.dp)
-                    .fillMaxHeight(fraction.coerceIn(0.25f, 1f))
-                    .clip(RoundedCornerShape(2.dp))
-                    .background(barColor)
+        )
+        Canvas(
+            modifier = modifier
+                .size(width = 20.dp, height = 13.dp)
+        ) {
+            drawRoundRect(
+                color = badgeBg,
+                cornerRadius = CornerRadius(6.dp.toPx(), 6.dp.toPx())
             )
+            val padX = 4.dp.toPx()
+            val padY = 2.dp.toPx()
+            val barW = 2.5.dp.toPx()
+            val gap = 2.dp.toPx()
+            val maxH = (size.height - padY * 2f).coerceAtLeast(1f)
+            val corner = CornerRadius(1.5.dp.toPx(), 1.5.dp.toPx())
+
+            val fractions = floatArrayOf(h1.value, h2.value, h3.value)
+            for (i in 0..2) {
+                val bh = maxH * fractions[i].coerceIn(0.25f, 1f)
+                val bx = padX + i * (barW + gap)
+                val by = size.height - padY - bh
+                drawRoundRect(
+                    color = barColor,
+                    topLeft = Offset(bx, by),
+                    size = Size(barW, bh),
+                    cornerRadius = corner
+                )
+            }
+        }
+    } else {
+        Canvas(
+            modifier = modifier
+                .size(width = 20.dp, height = 13.dp)
+        ) {
+            drawRoundRect(
+                color = badgeBg,
+                cornerRadius = CornerRadius(6.dp.toPx(), 6.dp.toPx())
+            )
+            val padX = 4.dp.toPx()
+            val padY = 2.dp.toPx()
+            val barW = 2.5.dp.toPx()
+            val gap = 2.dp.toPx()
+            val bh = (size.height - padY * 2f) * 0.28f
+            val corner = CornerRadius(1.5.dp.toPx(), 1.5.dp.toPx())
+            val by = size.height - padY - bh
+            for (i in 0..2) {
+                drawRoundRect(
+                    color = barColor,
+                    topLeft = Offset(padX + i * (barW + gap), by),
+                    size = Size(barW, bh),
+                    cornerRadius = corner
+                )
+            }
         }
     }
 }

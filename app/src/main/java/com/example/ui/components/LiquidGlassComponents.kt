@@ -66,13 +66,12 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.Shadow
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
@@ -114,20 +113,20 @@ import com.example.data.model.NavTab
 import com.example.ui.theme.LocalGlassTokens
 
 /**
- * Lightweight, GPU-friendly staggered entrance animation (alpha + gentle vertical slide)
- * designed to stay butter-smooth even on low-end phones.
+ * Ultra-lightweight GPU-only entrance animation (alpha + gentle slide).
+ * Short timing avoids fighting tab transitions while keeping motion crisp.
  */
 @Composable
 fun Modifier.softEntrance(index: Int = 0): Modifier {
     val progress = remember { Animatable(0f) }
     val density = LocalDensity.current
-    val slidePx = with(density) { 12.dp.toPx() }
+    val slidePx = remember(density) { with(density) { 8.dp.toPx() } }
     LaunchedEffect(Unit) {
-        val delayMs = (index.coerceIn(0, 6) * 38L)
+        val delayMs = (index.coerceIn(0, 4) * 18L)
         if (delayMs > 0L) delay(delayMs)
         progress.animateTo(
             targetValue = 1f,
-            animationSpec = tween(durationMillis = 260, easing = FastOutSlowInEasing)
+            animationSpec = tween(durationMillis = 190, easing = FastOutSlowInEasing)
         )
     }
     return this.graphicsLayer {
@@ -146,54 +145,59 @@ fun LiquidGlassBackground(
     Box(
         modifier = modifier
             .fillMaxSize()
-            .background(
-                Brush.verticalGradient(
+            .drawWithCache {
+                val baseBrush = Brush.verticalGradient(
                     colors = listOf(tokens.orbTop, tokens.orbMid, tokens.orbMid, tokens.orbBottom)
                 )
-            )
-    ) {
-        // Lightweight cached radial orbs beneath frosted cards (avoids heavy continuous blur on low-end GPUs)
-        Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .then(
-                    if (tokens.enableBlur && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-                        Modifier.graphicsLayer().blur(44.dp)
-                    } else Modifier
+                val topOrbCenter = Offset(x = size.width * 0.14f, y = size.height * 0.08f)
+                val topOrbRadius = size.maxDimension * 0.42f
+                val topOrbBrush = Brush.radialGradient(
+                    colorStops = if (tokens.isDark) {
+                        arrayOf(
+                            0.0f to Color(0x526E4AFF),
+                            0.35f to Color(0x2E6E4AFF),
+                            0.70f to Color(0x106E4AFF),
+                            1.0f to Color.Transparent
+                        )
+                    } else {
+                        arrayOf(
+                            0.0f to Color(0x7A9E86FF),
+                            0.35f to Color(0x469E86FF),
+                            0.70f to Color(0x169E86FF),
+                            1.0f to Color.Transparent
+                        )
+                    },
+                    center = topOrbCenter,
+                    radius = topOrbRadius
                 )
-        ) {
-            Box(
-                modifier = Modifier
-                    .size(280.dp)
-                    .offset(x = (-40).dp, y = (-30).dp)
-                    .clip(CircleShape)
-                    .background(
-                        Brush.radialGradient(
-                            colors = if (tokens.isDark) {
-                                listOf(Color(0x666E4AFF), Color.Transparent)
-                            } else {
-                                listOf(Color(0xAA9E86FF), Color.Transparent)
-                            }
+                val bottomOrbCenter = Offset(x = size.width * 0.88f, y = size.height * 0.90f)
+                val bottomOrbRadius = size.maxDimension * 0.46f
+                val bottomOrbBrush = Brush.radialGradient(
+                    colorStops = if (tokens.isDark) {
+                        arrayOf(
+                            0.0f to Color(0x522D6BFF),
+                            0.35f to Color(0x2E2D6BFF),
+                            0.70f to Color(0x102D6BFF),
+                            1.0f to Color.Transparent
                         )
-                    )
-            )
-            Box(
-                modifier = Modifier
-                    .align(Alignment.BottomEnd)
-                    .size(300.dp)
-                    .offset(x = 50.dp, y = 40.dp)
-                    .clip(CircleShape)
-                    .background(
-                        Brush.radialGradient(
-                            colors = if (tokens.isDark) {
-                                listOf(Color(0x662D6BFF), Color.Transparent)
-                            } else {
-                                listOf(Color(0xAA8BC0FF), Color.Transparent)
-                            }
+                    } else {
+                        arrayOf(
+                            0.0f to Color(0x7A8BC0FF),
+                            0.35f to Color(0x468BC0FF),
+                            0.70f to Color(0x168BC0FF),
+                            1.0f to Color.Transparent
                         )
-                    )
-            )
-        }
+                    },
+                    center = bottomOrbCenter,
+                    radius = bottomOrbRadius
+                )
+                onDrawBehind {
+                    drawRect(brush = baseBrush)
+                    drawCircle(brush = topOrbBrush, radius = topOrbRadius, center = topOrbCenter)
+                    drawCircle(brush = bottomOrbBrush, radius = bottomOrbRadius, center = bottomOrbCenter)
+                }
+            }
+    ) {
         content()
     }
 }
@@ -207,10 +211,10 @@ fun GlassCard(
     content: @Composable BoxScope.() -> Unit
 ) {
     val tokens = LocalGlassTokens.current
-    val borderBrush = Brush.linearGradient(
-        colors = listOf(tokens.cardBorderTop, tokens.cardBorderBottom)
-    )
-    val shadowColor = if (tokens.isDark) Color(0x44000000) else Color(0x1C3B5199)
+    val borderStroke = remember(tokens.cardBorderBrush) {
+        BorderStroke(1.dp, tokens.cardBorderBrush)
+    }
+    val shadowColor = if (tokens.isDark) Color(0x2E000000) else Color(0x163B5199)
     val clickableMod = if (onClick != null) {
         Modifier.clickable(
             interactionSource = remember { MutableInteractionSource() },
@@ -222,14 +226,14 @@ fun GlassCard(
     Box(
         modifier = modifier
             .shadow(
-                elevation = if (tokens.enableBlur) 10.dp else 4.dp,
+                elevation = if (tokens.enableBlur) 3.dp else 1.dp,
                 shape = shape,
                 ambientColor = shadowColor,
                 spotColor = shadowColor
             )
             .clip(shape)
             .background(tokens.cardSurface)
-            .border(BorderStroke(1.dp, borderBrush), shape)
+            .border(borderStroke, shape)
             .then(clickableMod)
             .padding(contentPadding),
         content = content
@@ -251,19 +255,15 @@ fun GlassCircleButton(
             .minimumInteractiveComponentSize()
             .testTag(testTag)
             .shadow(
-                elevation = 8.dp,
+                elevation = 3.dp,
                 shape = shape,
-                ambientColor = Color(0x1A2D4680),
-                spotColor = Color(0x1A2D4680)
+                ambientColor = Color(0x182D4680),
+                spotColor = Color(0x182D4680)
             )
             .size(44.dp)
             .clip(shape)
             .background(tokens.cardSurface.copy(alpha = if (tokens.isDark) 0.16f else 0.85f))
-            .border(
-                1.dp,
-                Brush.linearGradient(listOf(tokens.cardBorderTop, tokens.cardBorderBottom)),
-                shape
-            )
+            .border(1.dp, tokens.cardBorderBrush, shape)
             .clickable(
                 interactionSource = remember { MutableInteractionSource() },
                 indication = ripple(bounded = true, color = tokens.accent.copy(alpha = 0.25f)),
@@ -542,12 +542,12 @@ fun KgTopBar(
 ) {
     val tokens = LocalGlassTokens.current
     var showThemeMenu by remember { mutableStateOf(false) }
-    val arrowRotation by animateFloatAsState(
+    val arrowRotationState = animateFloatAsState(
         targetValue = if (showThemeMenu) 180f else 0f,
-        animationSpec = tween(durationMillis = 180, easing = FastOutSlowInEasing),
+        animationSpec = tween(durationMillis = 160, easing = FastOutSlowInEasing),
         label = "theme_dropdown_arrow"
     )
-    val pillShape = RoundedCornerShape(22.dp)
+    val pillShape = remember { RoundedCornerShape(22.dp) }
     val themeCd = stringResource(R.string.cd_toggle_theme)
 
     Row(
@@ -598,19 +598,15 @@ fun KgTopBar(
                             contentDescription = "$themeCd: ${themeMode.label}"
                         }
                         .shadow(
-                            elevation = 8.dp,
+                            elevation = 3.dp,
                             shape = pillShape,
-                            ambientColor = Color(0x1A2D4680),
-                            spotColor = Color(0x1A2D4680)
+                            ambientColor = Color(0x182D4680),
+                            spotColor = Color(0x182D4680)
                         )
                         .height(42.dp)
                         .clip(pillShape)
                         .background(tokens.cardSurface.copy(alpha = if (tokens.isDark) 0.18f else 0.88f))
-                        .border(
-                            1.dp,
-                            Brush.linearGradient(listOf(tokens.cardBorderTop, tokens.cardBorderBottom)),
-                            pillShape
-                        )
+                        .border(1.dp, tokens.cardBorderBrush, pillShape)
                         .clickable(
                             interactionSource = remember { MutableInteractionSource() },
                             indication = ripple(bounded = true, color = tokens.accent.copy(alpha = 0.25f)),
@@ -632,7 +628,7 @@ fun KgTopBar(
                         tint = tokens.textPrimary,
                         modifier = Modifier
                             .size(19.dp)
-                            .graphicsLayer { rotationZ = arrowRotation }
+                            .graphicsLayer { rotationZ = arrowRotationState.value }
                     )
                 }
 
@@ -724,35 +720,56 @@ fun FloatingGlassNavBar(
     var isFloating by remember { mutableStateOf(false) }
     var isDragging by remember { mutableStateOf(false) }
     var hoveredIndex by remember { mutableIntStateOf(selectedIndex) }
-    var dragOffsetPx by remember { mutableFloatStateOf(0f) }
+    val capsuleOffsetAnim = remember { Animatable(0f) }
+    var didInitOffset by remember { mutableStateOf(false) }
 
     if (!isFloating && hoveredIndex != selectedIndex) {
         hoveredIndex = selectedIndex
     }
 
-    // Whole bar gently lifts slightly while holding the glass capsule
-    val barScale by animateFloatAsState(
+    // Read animated values STRICTLY inside graphicsLayer { } lambdas so the bar NEVER recomposes per frame!
+    val barScaleState = animateFloatAsState(
         targetValue = if (isFloating && enableSlidingCapsule) 1.02f else 1f,
         animationSpec = spring(dampingRatio = 0.78f, stiffness = Spring.StiffnessMedium),
         label = "pill_bar_scale"
     )
-
-    // Capsule lens expands SYMMETRICALLY past BOTH top and bottom pill track edges (translationY = 0f)
-    val capsuleScaleX by animateFloatAsState(
+    val capsuleScaleXState = animateFloatAsState(
         targetValue = if (isFloating && enableSlidingCapsule) 1.15f else 1f,
         animationSpec = spring(dampingRatio = 0.72f, stiffness = Spring.StiffnessMediumLow),
         label = "capsule_scale_x"
     )
-    val capsuleScaleY by animateFloatAsState(
+    val capsuleScaleYState = animateFloatAsState(
         targetValue = if (isFloating && enableSlidingCapsule) 1.32f else 1f,
         animationSpec = spring(dampingRatio = 0.72f, stiffness = Spring.StiffnessMediumLow),
         label = "capsule_scale_y"
     )
-    val lensAlpha by animateFloatAsState(
+    val lensAlphaState = animateFloatAsState(
         targetValue = if (isFloating && enableSlidingCapsule) 1f else 0f,
-        animationSpec = tween(durationMillis = 160, easing = FastOutSlowInEasing),
+        animationSpec = tween(durationMillis = 150, easing = FastOutSlowInEasing),
         label = "capsule_lens_alpha"
     )
+
+    // Pre-cached shapes & brushes (0 allocations during slide/drag frames!)
+    val trackShape = remember { RoundedCornerShape(34.dp) }
+    val capsuleShape = remember { RoundedCornerShape(30.dp) }
+    val innerRimShape = remember { RoundedCornerShape(28.5.dp) }
+    val trackBorder = remember(tokens.pillBarBorder) { BorderStroke(1.dp, tokens.pillBarBorder) }
+    val lensFillBrush = remember {
+        Brush.verticalGradient(
+            colors = listOf(Color(0x12FFFFFF), Color.Transparent, Color(0x0EFFFFFF))
+        )
+    }
+    val lensBorderBrush = remember {
+        Brush.verticalGradient(
+            colors = listOf(Color(0xFAFFFFFF), Color(0x4DFFFFFF), Color(0xE0FFFFFF))
+        )
+    }
+    val innerRimBrush = remember {
+        Brush.verticalGradient(
+            colors = listOf(Color(0x8CFFFFFF), Color.Transparent, Color(0x47FFFFFF))
+        )
+    }
+    val swellOffsetPx = remember(density) { with(density) { (-1.5).dp.toPx() } }
 
     Box(
         modifier = modifier
@@ -767,50 +784,46 @@ fun FloatingGlassNavBar(
                 .fillMaxWidth()
                 .height(66.dp)
                 .graphicsLayer {
-                    scaleX = barScale
-                    scaleY = barScale
+                    val s = barScaleState.value
+                    scaleX = s
+                    scaleY = s
                 }
         ) {
-            val innerPaddingPx = with(density) { 5.dp.toPx() }
+            val innerPaddingPx = remember(density) { with(density) { 5.dp.toPx() } }
             val trackWidthPx = with(density) { maxWidth.toPx() } - innerPaddingPx * 2f
             val tabWidthDp = (maxWidth - 10.dp) / tabs.size
             val tabWidthPx = (trackWidthPx / tabs.size).coerceAtLeast(1f)
             val maxOffsetPx = (trackWidthPx - tabWidthPx).coerceAtLeast(0f)
 
-            // Resting glass track background (separate sibling so floating capsule can pop past BOTH top & bottom edges!)
+            // Resting glass track background (separate sibling so floating capsule can pop past BOTH edges)
             Box(
                 modifier = Modifier
                     .fillMaxSize()
                     .shadow(
-                        elevation = 16.dp,
-                        shape = RoundedCornerShape(34.dp),
-                        ambientColor = Color(0x300E1B3A),
-                        spotColor = Color(0x300E1B3A)
+                        elevation = 8.dp,
+                        shape = trackShape,
+                        ambientColor = Color(0x280E1B3A),
+                        spotColor = Color(0x280E1B3A)
                     )
-                    .clip(RoundedCornerShape(34.dp))
+                    .clip(trackShape)
                     .background(tokens.pillBarBackground)
-                    .border(BorderStroke(1.dp, tokens.pillBarBorder), RoundedCornerShape(34.dp))
+                    .border(trackBorder, trackShape)
             )
 
             val restOffsetPx = selectedIndex * tabWidthPx
-            val targetOffsetPx = when {
-                !enableSlidingCapsule -> restOffsetPx
-                isFloating -> dragOffsetPx
-                else -> restOffsetPx
+            LaunchedEffect(restOffsetPx, enableSlidingCapsule, isFloating, tabWidthPx) {
+                if (!didInitOffset || !enableSlidingCapsule) {
+                    capsuleOffsetAnim.snapTo(restOffsetPx)
+                    didInitOffset = true
+                } else if (!isFloating) {
+                    capsuleOffsetAnim.animateTo(
+                        targetValue = restOffsetPx,
+                        animationSpec = spring(dampingRatio = 0.84f, stiffness = Spring.StiffnessMediumLow)
+                    )
+                }
             }
-            val animatedOffsetPx by animateFloatAsState(
-                targetValue = targetOffsetPx,
-                animationSpec = if (isDragging) {
-                    spring(dampingRatio = 0.92f, stiffness = 1200f)
-                } else {
-                    // Single continuous butter-smooth spring glide on regular taps (no switching stutter!)
-                    spring(dampingRatio = 0.84f, stiffness = Spring.StiffnessMediumLow)
-                },
-                label = "capsule_offset"
-            )
-            val currentOffsetPx = if (enableSlidingCapsule) animatedOffsetPx else restOffsetPx
 
-            // Interactive layer (no clipping so inflated symmetrical Liquid Glass lens floats freely past top & bottom!)
+            // Interactive layer (no clipping so inflated symmetrical Liquid Glass lens floats freely)
             Box(
                 modifier = Modifier
                     .fillMaxSize()
@@ -825,7 +838,7 @@ fun FloatingGlassNavBar(
                             var activeHover = downIndex
                             var activatedFloat = false
 
-                            // Delay float inflation briefly (~115ms) so normal quick taps glide smoothly without stutter
+                            // Delay float inflation briefly (~115ms) so normal quick taps glide smoothly
                             val holdJob = if (enableSlidingCapsule) {
                                 scope.launch {
                                     delay(115L)
@@ -833,7 +846,10 @@ fun FloatingGlassNavBar(
                                         activatedFloat = true
                                         isFloating = true
                                         hoveredIndex = downIndex
-                                        dragOffsetPx = (downIndex * tabWidthPx).coerceIn(0f, maxOffsetPx)
+                                        capsuleOffsetAnim.animateTo(
+                                            targetValue = (downIndex * tabWidthPx).coerceIn(0f, maxOffsetPx),
+                                            animationSpec = spring(dampingRatio = 0.86f, stiffness = 900f)
+                                        )
                                         haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                     }
                                 }
@@ -861,7 +877,8 @@ fun FloatingGlassNavBar(
                                         }
                                     }
                                     if (enableSlidingCapsule && (activatedFloat || movedBeyondSlop)) {
-                                        dragOffsetPx = (moveX - tabWidthPx / 2f).coerceIn(0f, maxOffsetPx)
+                                        val nextOffset = (moveX - tabWidthPx / 2f).coerceIn(0f, maxOffsetPx)
+                                        scope.launch { capsuleOffsetAnim.snapTo(nextOffset) }
                                         val nextHover = (moveX / tabWidthPx).toInt().coerceIn(0, tabs.lastIndex)
                                         if (nextHover != activeHover) {
                                             activeHover = nextHover
@@ -876,6 +893,14 @@ fun FloatingGlassNavBar(
                                 holdJob?.cancel()
                                 val targetIndex = if (enableSlidingCapsule && movedBeyondSlop) activeHover else downIndex
                                 onSelectTab(tabs[targetIndex])
+                                if (enableSlidingCapsule) {
+                                    scope.launch {
+                                        capsuleOffsetAnim.animateTo(
+                                            targetValue = (targetIndex * tabWidthPx).coerceIn(0f, maxOffsetPx),
+                                            animationSpec = spring(dampingRatio = 0.84f, stiffness = Spring.StiffnessMediumLow)
+                                        )
+                                    }
+                                }
                             } finally {
                                 holdJob?.cancel()
                                 isFloating = false
@@ -884,84 +909,42 @@ fun FloatingGlassNavBar(
                         }
                     }
             ) {
-                // Active / Floating Crystal-Clear Transparent Lens Capsule (zero blue, zero fog, zero blur, symmetrical!)
-                val capsuleShape = RoundedCornerShape(30.dp)
+                // Active / Floating Crystal-Clear Transparent Lens Capsule (100% GPU-only movement & scale!)
                 val isLensActive = isFloating && enableSlidingCapsule
                 Box(
                     modifier = Modifier
-                        .offset { IntOffset(currentOffsetPx.roundToInt(), 0) }
                         .width(tabWidthDp)
                         .fillMaxHeight()
                         .graphicsLayer {
-                            scaleX = capsuleScaleX
-                            scaleY = capsuleScaleY
+                            translationX = if (enableSlidingCapsule) capsuleOffsetAnim.value else restOffsetPx
+                            scaleX = capsuleScaleXState.value
+                            scaleY = capsuleScaleYState.value
                             translationY = 0f
-                            // Keep shadowElevation 0f so transparent lens interior stays 100% clear
                             shadowElevation = 0f
                             shape = capsuleShape
-                            clip = false
+                            clip = true
                         }
-                        .clip(capsuleShape)
-                        .background(
-                            if (isLensActive) {
-                                // Ultra-clear pure neutral lens interior — crystal sharp with no fog or tint
-                                Brush.verticalGradient(
-                                    colors = listOf(
-                                        Color(0x12FFFFFF),
-                                        Color.Transparent,
-                                        Color(0x0EFFFFFF)
-                                    )
-                                )
-                            } else {
-                                Brush.verticalGradient(
-                                    colors = listOf(
-                                        tokens.pillCapsuleFill,
-                                        Color.Transparent,
-                                        tokens.pillCapsuleFill
-                                    )
-                                )
-                            }
-                        )
+                        .background(if (isLensActive) lensFillBrush else tokens.capsuleRestFillBrush)
                         .border(
                             width = if (isLensActive) 1.5.dp else 1.1.dp,
-                            brush = Brush.verticalGradient(
-                                colors = if (isLensActive) {
-                                    // Sharp optical crystal rim highlight
-                                    listOf(
-                                        Color(0xFAFFFFFF),
-                                        Color(0x4DFFFFFF),
-                                        Color(0xE0FFFFFF)
-                                    )
-                                } else {
-                                    listOf(
-                                        tokens.pillCapsuleBorder,
-                                        Color(0x38FFFFFF),
-                                        tokens.pillCapsuleBorder.copy(alpha = 0.78f)
-                                    )
-                                }
-                            ),
+                            brush = if (isLensActive) lensBorderBrush else tokens.capsuleRestBorderBrush,
                             shape = capsuleShape
                         )
                 ) {
-                    // Thin razor-sharp inner optical edge line (no foggy haze)
-                    if (lensAlpha > 0.02f) {
-                        Box(
-                            modifier = Modifier
-                                .fillMaxSize()
-                                .padding(1.5.dp)
-                                .border(
-                                    width = 0.6.dp,
-                                    brush = Brush.verticalGradient(
-                                        colors = listOf(
-                                            Color.White.copy(alpha = 0.55f * lensAlpha),
-                                            Color.Transparent,
-                                            Color.White.copy(alpha = 0.28f * lensAlpha)
-                                        )
-                                    ),
-                                    shape = RoundedCornerShape(28.5.dp)
-                                )
-                        )
-                    }
+                    // Thin razor-sharp inner optical edge line (alpha driven purely in GPU layer!)
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .padding(1.5.dp)
+                            .graphicsLayer {
+                                alpha = lensAlphaState.value
+                            }
+                            .border(
+                                width = 0.6.dp,
+                                brush = innerRimBrush,
+                                shape = innerRimShape
+                            )
+                    )
                 }
 
                 // Tab icons & labels row
@@ -969,27 +952,17 @@ fun FloatingGlassNavBar(
                     tabs.forEachIndexed { index, tab ->
                         val visualActiveIndex = if (isFloating && enableSlidingCapsule) hoveredIndex else selectedIndex
                         val isHighlighted = index == visualActiveIndex
-                        // Bright pure white for active/hovered tab in ALL modes (resting, tap-slide, drag, and float)
                         val contentColor by animateColorAsState(
                             targetValue = if (isHighlighted) Color.White else tokens.pillInactiveContent,
                             animationSpec = spring(stiffness = Spring.StiffnessMedium),
                             label = "tab_content_color"
                         )
-                        // Slightly enlarge text & icon ONLY while in floating expanded mode ("saat dalam mode mengembang"),
-                        // NOT on regular tap/slide ("saat di geser atau di ketuk biasa teksnya sama terang tapi tidak mengembang")!
                         val shouldSwell = isHighlighted && isFloating && !isDragging && enableSlidingCapsule
-                        val itemScale by animateFloatAsState(
+                        val itemScaleState = animateFloatAsState(
                             targetValue = if (shouldSwell) 1.12f else 1f,
                             animationSpec = spring(dampingRatio = 0.65f, stiffness = Spring.StiffnessMedium),
                             label = "tab_item_scale"
                         )
-                        val labelShadow = if (isHighlighted && isFloating && enableSlidingCapsule) {
-                            Shadow(
-                                color = Color.White.copy(alpha = 0.55f),
-                                offset = Offset.Zero,
-                                blurRadius = 10f
-                            )
-                        } else null
 
                         val icon = when (tab) {
                             NavTab.HOME -> Icons.Rounded.Home
@@ -1016,9 +989,10 @@ fun FloatingGlassNavBar(
                                 horizontalAlignment = Alignment.CenterHorizontally,
                                 verticalArrangement = Arrangement.Center,
                                 modifier = Modifier.graphicsLayer {
-                                    scaleX = itemScale
-                                    scaleY = itemScale
-                                    translationY = if (shouldSwell) with(density) { (-1.5).dp.toPx() } else 0f
+                                    val s = itemScaleState.value
+                                    scaleX = s
+                                    scaleY = s
+                                    translationY = if (shouldSwell) swellOffsetPx else 0f
                                 }
                             ) {
                                 Icon(
@@ -1031,8 +1005,7 @@ fun FloatingGlassNavBar(
                                 Text(
                                     text = tab.label,
                                     style = MaterialTheme.typography.labelMedium.copy(
-                                        fontWeight = if (isHighlighted) FontWeight.Bold else FontWeight.Medium,
-                                        shadow = labelShadow
+                                        fontWeight = if (isHighlighted) FontWeight.Bold else FontWeight.Medium
                                     ),
                                     color = contentColor,
                                     maxLines = 1,

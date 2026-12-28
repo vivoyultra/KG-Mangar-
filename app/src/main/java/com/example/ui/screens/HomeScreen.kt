@@ -110,15 +110,12 @@ fun HomeScreen(
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             // Section: Kategori
-            item(key = "home_cat_header") {
-                Box(modifier = Modifier.softEntrance(0)) {
-                    SectionHeading(stringResource(R.string.section_categories))
-                }
+            item(key = "home_cat_header", contentType = "header") {
+                SectionHeading(stringResource(R.string.section_categories))
             }
-            item(key = "home_cat_grid") {
+            item(key = "home_cat_grid", contentType = "tile_grid") {
                 Column(
-                    verticalArrangement = Arrangement.spacedBy(12.dp),
-                    modifier = Modifier.softEntrance(1)
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
                     Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                         LiquidTileCard(
@@ -184,14 +181,13 @@ fun HomeScreen(
             }
 
             // Section: Gambar terbaru
-            item(key = "home_recent_header") {
-                Column(modifier = Modifier.softEntrance(2)) {
+            item(key = "home_recent_header", contentType = "header") {
+                Column {
                     Spacer(Modifier.height(6.dp))
                     SectionHeading(stringResource(R.string.section_recent_images))
                 }
             }
-            item(key = "home_recent_list") {
-                Box(modifier = Modifier.softEntrance(2)) {
+            item(key = "home_recent_list", contentType = "recent_row") {
                 if (recentImages.isEmpty()) {
                     Text(
                         text = stringResource(R.string.recent_images_empty),
@@ -200,11 +196,19 @@ fun HomeScreen(
                         modifier = Modifier.padding(vertical = 10.dp)
                     )
                 } else {
+                    val thumbShape = remember { RoundedCornerShape(18.dp) }
                     LazyRow(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                        items(recentImages, key = { it.id }) { image ->
-                            val model: Any = if (image.path.startsWith("content://")) image.path else File(image.path)
+                        items(recentImages, key = { it.id }, contentType = { "recent_image" }) { image ->
+                            val imageRequest = remember(image.id, image.path, image.lastModified) {
+                                val model: Any = if (image.path.startsWith("content://")) image.path else File(image.path)
+                                ImageRequest.Builder(context)
+                                    .data(model)
+                                    .crossfade(false)
+                                    .size(200)
+                                    .build()
+                            }
                             GlassCard(
-                                shape = RoundedCornerShape(18.dp),
+                                shape = thumbShape,
                                 contentPadding = 0.dp,
                                 onClick = { onRecentImageClick(image) },
                                 modifier = Modifier
@@ -212,11 +216,7 @@ fun HomeScreen(
                                     .testTag("recent_image_${image.name}")
                             ) {
                                 AsyncImage(
-                                    model = ImageRequest.Builder(context)
-                                        .data(model)
-                                        .crossfade(true)
-                                        .size(200)
-                                        .build(),
+                                    model = imageRequest,
                                     contentDescription = image.name,
                                     contentScale = ContentScale.Crop,
                                     modifier = Modifier.fillMaxSize()
@@ -225,17 +225,16 @@ fun HomeScreen(
                         }
                     }
                 }
-                }
             }
 
             // Section: Penyimpanan
-            item(key = "home_storage_header") {
-                Column(modifier = Modifier.softEntrance(3)) {
+            item(key = "home_storage_header", contentType = "header") {
+                Column {
                     Spacer(Modifier.height(6.dp))
                     SectionHeading(stringResource(R.string.section_storage))
                 }
             }
-            item(key = "home_storage_grid") {
+            item(key = "home_storage_grid", contentType = "tile_grid") {
                 val internalSubtitle = if (internalStorage.totalBytes > 0L) {
                     "${formatStorageGb(internalStorage.usedBytes)} / ${formatStorageGb(internalStorage.totalBytes)}"
                 } else {
@@ -247,8 +246,7 @@ fun HomeScreen(
                     stringResource(R.string.storage_sd_empty)
                 }
                 Column(
-                    verticalArrangement = Arrangement.spacedBy(12.dp),
-                    modifier = Modifier.softEntrance(3)
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
                     Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                         LiquidTileCard(
@@ -360,10 +358,9 @@ fun HomeScreen(
                     }
                 }
             }
-            item(key = "home_other_grid") {
+            item(key = "home_other_grid", contentType = "tile_grid") {
                 Row(
-                    horizontalArrangement = Arrangement.spacedBy(12.dp),
-                    modifier = Modifier.softEntrance(4)
+                    horizontalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
                     LiquidTileCard(
                         icon = Icons.Rounded.Folder,
@@ -412,11 +409,12 @@ private fun LiquidTileCard(
     progress: Float? = null
 ) {
     val tokens = LocalGlassTokens.current
+    val tileShape = remember { RoundedCornerShape(22.dp) }
     GlassCard(
         modifier = modifier
             .height(if (progress != null) 80.dp else 72.dp)
             .testTag(testTag),
-        shape = RoundedCornerShape(22.dp),
+        shape = tileShape,
         contentPadding = 14.dp,
         onClick = onClick
     ) {

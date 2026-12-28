@@ -69,4 +69,5 @@
     <string name="cd_qr_code">Kode QR berbagi file</string>
     <string name="cloud_google_title">Cadangan Akun Google</string>
     <string name="cloud_google_optional_note">Login Google bersifat opsional. Tanpa login, seluruh fitur pengelola file tetap berfungsi penuh. Masuk hanya jika kamu ingin menyimpan dan menyinkronkan daftar cadangan file, foto, video, dan audio antar perangkat.</string>
+    <string name="alias_extract_archive">Ekstrak ke ./&lt;Nama Arsip&gt;/</string>
 </resources>

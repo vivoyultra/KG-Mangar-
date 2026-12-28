@@ -390,7 +390,11 @@ fun ExplorerScreen(
                             verticalArrangement = Arrangement.spacedBy(10.dp),
                             modifier = Modifier.fillMaxSize()
                         ) {
-                            items(state.entries, key = { it.id }) { entry ->
+                            items(
+                                items = state.entries,
+                                key = { it.id },
+                                contentType = { if (it.isDirectory) "dir_grid" else if (it.isImage) "img_grid" else "file_grid" }
+                            ) { entry ->
                                 val isSelected = entry.id in state.selectedIds
                                 FileGridCard(
                                     entry = entry,
@@ -410,7 +414,11 @@ fun ExplorerScreen(
                             verticalArrangement = Arrangement.spacedBy(10.dp),
                             modifier = Modifier.fillMaxSize()
                         ) {
-                            items(state.entries, key = { it.id }) { entry ->
+                            items(
+                                items = state.entries,
+                                key = { it.id },
+                                contentType = { if (it.isDirectory) "dir_row" else if (it.isImage) "img_row" else "file_row" }
+                            ) { entry ->
                                 val isSelected = entry.id in state.selectedIds
                                 FileRowCard(
                                     entry = entry,

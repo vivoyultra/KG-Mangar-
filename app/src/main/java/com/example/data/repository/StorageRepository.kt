@@ -659,6 +659,27 @@ class StorageRepository(
         true
     }.getOrDefault(false)
 
+    fun openExternalEditor(entry: FileEntry): Boolean = runCatching {
+        val uri = getUriForEntry(entry)
+        val editIntent = Intent(Intent.ACTION_EDIT).apply {
+            setDataAndType(uri, entry.mimeType.ifBlank { "*/*" })
+            addFlags(
+                Intent.FLAG_GRANT_READ_URI_PERMISSION or
+                    Intent.FLAG_GRANT_WRITE_URI_PERMISSION or
+                    Intent.FLAG_ACTIVITY_NEW_TASK
+            )
+        }
+        if (editIntent.resolveActivity(context.packageManager) != null) {
+            context.startActivity(
+                Intent.createChooser(editIntent, "Sunting dengan...")
+                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            )
+            true
+        } else {
+            openWithSystem(entry)
+        }
+    }.getOrDefault(false)
+
     fun shareEntries(entries: List<FileEntry>): Boolean = runCatching {
         if (entries.isEmpty()) return false
         val uris = ArrayList(entries.filter { !it.isDirectory }.map { getUriForEntry(it) })

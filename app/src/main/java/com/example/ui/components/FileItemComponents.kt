@@ -86,19 +86,21 @@ fun FileRowCard(
     modifier: Modifier = Modifier
 ) {
     val tokens = LocalGlassTokens.current
-    val (icon, tint) = fileVisualFor(entry)
+    val (icon, tint) = remember(entry.isDirectory, entry.mimeType, entry.extension) { fileVisualFor(entry) }
     val context = LocalContext.current
     val borderColor = if (isSelected) tokens.accent else Color.Transparent
+    val rowShape = remember { RoundedCornerShape(20.dp) }
+    val thumbShape = remember { RoundedCornerShape(14.dp) }
 
     GlassCard(
         modifier = modifier
             .fillMaxWidth()
             .testTag("file_row_${entry.name}")
             .then(
-                if (isSelected) Modifier.border(BorderStroke(1.8.dp, borderColor), RoundedCornerShape(20.dp))
+                if (isSelected) Modifier.border(BorderStroke(1.8.dp, borderColor), rowShape)
                 else Modifier
             ),
-        shape = RoundedCornerShape(20.dp),
+        shape = rowShape,
         contentPadding = 12.dp,
         onClick = onClick
     ) {
@@ -109,18 +111,21 @@ fun FileRowCard(
             Box(
                 modifier = Modifier
                     .size(46.dp)
-                    .clip(RoundedCornerShape(14.dp))
+                    .clip(thumbShape)
                     .background(tint.copy(alpha = if (tokens.isDark) 0.22f else 0.13f)),
                 contentAlignment = Alignment.Center
             ) {
                 if (entry.isImage) {
-                    val model: Any = if (entry.path.startsWith("content://")) entry.path else File(entry.path)
-                    AsyncImage(
-                        model = ImageRequest.Builder(context)
+                    val imageRequest = remember(entry.id, entry.path, entry.lastModified) {
+                        val model: Any = if (entry.path.startsWith("content://")) entry.path else File(entry.path)
+                        ImageRequest.Builder(context)
                             .data(model)
-                            .crossfade(true)
+                            .crossfade(false)
                             .size(128)
-                            .build(),
+                            .build()
+                    }
+                    AsyncImage(
+                        model = imageRequest,
                         contentDescription = entry.name,
                         contentScale = ContentScale.Crop,
                         modifier = Modifier.fillMaxSize()
@@ -190,18 +195,20 @@ fun FileGridCard(
     modifier: Modifier = Modifier
 ) {
     val tokens = LocalGlassTokens.current
-    val (icon, tint) = fileVisualFor(entry)
+    val (icon, tint) = remember(entry.isDirectory, entry.mimeType, entry.extension) { fileVisualFor(entry) }
     val context = LocalContext.current
+    val cardShape = remember { RoundedCornerShape(20.dp) }
+    val thumbShape = remember { RoundedCornerShape(14.dp) }
 
     GlassCard(
         modifier = modifier
             .fillMaxWidth()
             .testTag("file_grid_${entry.name}")
             .then(
-                if (isSelected) Modifier.border(BorderStroke(1.8.dp, tokens.accent), RoundedCornerShape(20.dp))
+                if (isSelected) Modifier.border(BorderStroke(1.8.dp, tokens.accent), cardShape)
                 else Modifier
             ),
-        shape = RoundedCornerShape(20.dp),
+        shape = cardShape,
         contentPadding = 10.dp,
         onClick = onClick
     ) {
@@ -213,18 +220,21 @@ fun FileGridCard(
                 modifier = Modifier
                     .fillMaxWidth()
                     .aspectRatio(1.15f)
-                    .clip(RoundedCornerShape(14.dp))
+                    .clip(thumbShape)
                     .background(tint.copy(alpha = if (tokens.isDark) 0.22f else 0.12f)),
                 contentAlignment = Alignment.Center
             ) {
                 if (entry.isImage) {
-                    val model: Any = if (entry.path.startsWith("content://")) entry.path else File(entry.path)
-                    AsyncImage(
-                        model = ImageRequest.Builder(context)
+                    val imageRequest = remember(entry.id, entry.path, entry.lastModified) {
+                        val model: Any = if (entry.path.startsWith("content://")) entry.path else File(entry.path)
+                        ImageRequest.Builder(context)
                             .data(model)
-                            .crossfade(true)
+                            .crossfade(false)
                             .size(220)
-                            .build(),
+                            .build()
+                    }
+                    AsyncImage(
+                        model = imageRequest,
                         contentDescription = entry.name,
                         contentScale = ContentScale.Crop,
                         modifier = Modifier.fillMaxSize()

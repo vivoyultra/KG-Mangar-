@@ -108,8 +108,7 @@ fun SettingsScreen(
                 Text(
                     text = stringResource(R.string.settings_title),
                     style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold),
-                    color = tokens.textPrimary,
-                    modifier = Modifier.softEntrance(0)
+                    color = tokens.textPrimary
                 )
             }
 
@@ -118,9 +117,7 @@ fun SettingsScreen(
                 GlassCard(
                     shape = RoundedCornerShape(24.dp),
                     contentPadding = 0.dp,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .softEntrance(1)
+                    modifier = Modifier.fillMaxWidth()
                 ) {
                     Column(modifier = Modifier.fillMaxWidth()) {
                         SettingsValueRow(
@@ -180,9 +177,7 @@ fun SettingsScreen(
                 GlassCard(
                     shape = RoundedCornerShape(24.dp),
                     contentPadding = 0.dp,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .softEntrance(2)
+                    modifier = Modifier.fillMaxWidth()
                 ) {
                     Column(modifier = Modifier.fillMaxWidth()) {
                         SettingsValueRow(

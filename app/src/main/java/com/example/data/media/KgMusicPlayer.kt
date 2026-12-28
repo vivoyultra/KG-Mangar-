@@ -149,6 +149,7 @@ class KgMusicPlayer(context: Context) {
             durationMs = 0L,
             errorMessage = null
         )
+        MusicPlaybackService.sync(appContext)
 
         val uri = toPlayableUri(track.path)
         val player = MediaPlayer()
@@ -228,6 +229,7 @@ class KgMusicPlayer(context: Context) {
             } else {
                 mp.start()
                 _state.value = cur.copy(isPlaying = true, errorMessage = null)
+                MusicPlaybackService.sync(appContext)
                 startProgressPolling()
             }
         }
@@ -284,12 +286,14 @@ class KgMusicPlayer(context: Context) {
         stopProgressPolling()
         releasePlayerOnly()
         _state.value = MusicPlayerState()
+        MusicPlaybackService.stop(appContext)
     }
 
     fun release() {
         metadataJob?.cancel()
         stopProgressPolling()
         releasePlayerOnly()
+        MusicPlaybackService.stop(appContext)
         scope.cancel()
     }
 

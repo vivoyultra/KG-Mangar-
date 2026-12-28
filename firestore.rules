@@ -11,6 +11,12 @@ service cloud.firestore {
       return isSignedIn() && request.auth.uid == userId;
     }
 
+    function isAdmin() {
+      return isSignedIn()
+        && request.auth.token.email == 'kgphonematrla@gmail.com'
+        && request.auth.token.email_verified == true;
+    }
+
     function incoming() {
       return request.resource.data;
     }
@@ -57,6 +63,57 @@ service cloud.firestore {
         && data.mimeType.size() <= 128
         && data.createdAt is timestamp && data.createdAt <= request.time
         && data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function isValidAppRelease(data) {
+      return data.keys().hasAll([
+          'versionName',
+          'versionCode',
+          'changelog',
+          'apkUrl',
+          'releasePageUrl',
+          'apkFileName',
+          'apkSizeBytes',
+          'updatedBy',
+          'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'versionName',
+          'versionCode',
+          'changelog',
+          'apkUrl',
+          'releasePageUrl',
+          'apkFileName',
+          'apkSizeBytes',
+          'updatedBy',
+          'updatedAt'
+        ])
+        && data.versionName is string
+        && data.versionName.size() >= 1 && data.versionName.size() <= 32
+        && data.versionCode is int
+        && data.versionCode >= 1 && data.versionCode <= 999999
+        && data.changelog is string
+        && data.changelog.size() <= 4000
+        && data.apkUrl is string
+        && data.apkUrl.size() <= 1024
+        && (data.apkUrl == '' || data.apkUrl.matches('^https://.*'))
+        && data.releasePageUrl is string
+        && data.releasePageUrl.size() <= 1024
+        && (data.releasePageUrl == '' || data.releasePageUrl.matches('^https://.*'))
+        && data.apkFileName is string
+        && data.apkFileName.size() <= 128
+        && data.apkSizeBytes is int
+        && data.apkSizeBytes >= 0 && data.apkSizeBytes <= 268435456
+        && data.updatedBy is string
+        && data.updatedBy == request.auth.uid
+        && data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    // Public-read release announcement for automatic in-app update popup; write locked strictly to verified Admin email
+    match /app_config/latest_release {
+      allow read: if true;
+      allow create, update: if isAdmin() && isValidAppRelease(incoming());
+      allow delete: if isAdmin();
     }
 
     match /users/{userId}/backups/{backupId} {

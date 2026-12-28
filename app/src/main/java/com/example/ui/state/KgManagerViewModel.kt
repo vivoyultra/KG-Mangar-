@@ -4,13 +4,16 @@ import android.app.Activity
 import android.app.Application
 import android.content.Intent
 import android.net.Uri
+import android.os.Build
 import android.os.Environment
 import android.provider.DocumentsContract
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import com.example.BuildConfig
 import com.example.KgManagerApp
 import com.example.data.local.SafeVaultItemEntity
 import com.example.data.local.TrashItemEntity
+import com.example.data.media.MusicPlaybackService
 import com.example.data.media.MusicPlayerState
 import com.example.data.model.AppFontStyle
 import com.example.data.model.AppPreferences
@@ -29,9 +32,17 @@ import com.example.data.model.SortDirection
 import com.example.data.model.SortOption
 import com.example.data.model.StorageInfo
 import com.example.data.repository.BackupUiState
+import com.example.data.repository.MediaAndArchiveEngine
 import com.example.data.repository.ScannerAndArchiveHelper
 import com.example.data.server.TransferForegroundService
+import com.example.data.update.ApkDownloadResult
+import com.example.data.update.AppUpdateChecker
+import com.example.data.update.UpdateCheckResult
+import com.example.data.update.UpdateReleaseInfo
+import com.example.ui.components.AppUpdateUiState
+import com.example.util.guessMimeType
 import com.google.firebase.auth.FirebaseUser
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -42,10 +53,12 @@ import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.io.File
 
 data class ExplorerUiState(
@@ -68,6 +81,7 @@ class KgManagerViewModel(application: Application) : AndroidViewModel(applicatio
     val prefsRepo = container.preferencesRepository
     val storageRepo = container.storageRepository
     val cloudBackupRepo = container.cloudBackupRepository
+    val appReleaseRepo = container.appReleaseRepository
     val httpServer = container.localHttpServer
     val musicPlayer = container.musicPlayer
 
@@ -104,16 +118,16 @@ class KgManagerViewModel(application: Application) : AndroidViewModel(applicatio
     private val _hasAllFilesAccess = MutableStateFlow(storageRepo.hasAllFilesAccess())
     val hasAllFilesAccess: StateFlow<Boolean> = _hasAllFilesAccess.asStateFlow()
 
-    private val _internalStorage = MutableStateFlow(storageRepo.getInternalStorageInfo())
+    private val _internalStorage = MutableStateFlow(StorageInfo("Penyimpanan Internal", "", 0L, 0L, true))
     val internalStorage: StateFlow<StorageInfo> = _internalStorage.asStateFlow()
 
-    private val _sdCardStorage = MutableStateFlow(storageRepo.getSdCardInfo())
+    private val _sdCardStorage = MutableStateFlow(StorageInfo("Kartu SD", "", 0L, 0L, false))
     val sdCardStorage: StateFlow<StorageInfo> = _sdCardStorage.asStateFlow()
 
     private val _recentImages = MutableStateFlow<List<FileEntry>>(emptyList())
     val recentImages: StateFlow<List<FileEntry>> = _recentImages.asStateFlow()
 
-    private val _cloudServices = MutableStateFlow<List<CloudService>>(storageRepo.getCloudServices())
+    private val _cloudServices = MutableStateFlow<List<CloudService>>(emptyList())
     val cloudServices: StateFlow<List<CloudService>> = _cloudServices.asStateFlow()
 
     private val _explorer = MutableStateFlow(ExplorerUiState())
@@ -168,42 +182,93 @@ class KgManagerViewModel(application: Application) : AndroidViewModel(applicatio
     private val _showServerSheet = MutableStateFlow(false)
     val showServerSheet: StateFlow<Boolean> = _showServerSheet.asStateFlow()
 
+    private val _isBusyPdf = MutableStateFlow(false)
+    val isBusyPdf: StateFlow<Boolean> = _isBusyPdf.asStateFlow()
+
     private val _messages = MutableSharedFlow<String>(extraBufferCapacity = 8)
     val messages: SharedFlow<String> = _messages.asSharedFlow()
 
     private var searchJob: Job? = null
+    private var refreshJob: Job? = null
+    private var lastRefreshTimeMs: Long = 0L
 
     init {
-        refreshSystemState()
+        refreshSystemState(force = true)
+        viewModelScope.launch {
+            // Defer remote update check slightly so first frame and animations stay locked at 60fps
+            delay(1200L)
+            checkForAppUpdate(isAutoCheck = true)
+        }
     }
 
-    fun refreshSystemState() {
-        val granted = storageRepo.hasAllFilesAccess()
-        _hasAllFilesAccess.value = granted
-        _internalStorage.value = storageRepo.getInternalStorageInfo()
-        _sdCardStorage.value = storageRepo.getSdCardInfo()
-        _cloudServices.value = storageRepo.getCloudServices()
-        if (granted) {
-            loadRecentImages()
-            if (_explorer.value.currentPath == null && _explorer.value.safTreeUri == null) {
-                openLocalDirectory(storageRepo.getPrimaryStorageRoot().absolutePath, resetStack = true)
-            } else if (_explorer.value.currentPath != null) {
-                reloadCurrentDirectory()
+    fun refreshSystemState(force: Boolean = false) {
+        val now = System.currentTimeMillis()
+        if (!force && now - lastRefreshTimeMs < 4000L && _internalStorage.value.totalBytes > 0L) {
+            return
+        }
+        if (refreshJob?.isActive == true) return
+        lastRefreshTimeMs = now
+        refreshJob = viewModelScope.launch {
+            val snapshot = withContext(Dispatchers.IO) {
+                val granted = storageRepo.hasAllFilesAccess()
+                val internal = storageRepo.getInternalStorageInfo()
+                val sd = storageRepo.getSdCardInfo()
+                val clouds = storageRepo.getCloudServices()
+                val recent = if (granted) storageRepo.getRecentImages(12) else emptyList()
+                val rootPath = if (granted) storageRepo.getPrimaryStorageRoot().absolutePath else null
+                SystemRefreshSnapshot(granted, internal, sd, clouds, recent, rootPath)
+            }
+            if (_hasAllFilesAccess.value != snapshot.granted) {
+                _hasAllFilesAccess.value = snapshot.granted
+            }
+            if (_internalStorage.value != snapshot.internal) {
+                _internalStorage.value = snapshot.internal
+            }
+            if (_sdCardStorage.value != snapshot.sd) {
+                _sdCardStorage.value = snapshot.sd
+            }
+            if (_cloudServices.value != snapshot.clouds) {
+                _cloudServices.value = snapshot.clouds
+            }
+            if (snapshot.granted) {
+                if (_recentImages.value != snapshot.recent) {
+                    _recentImages.value = snapshot.recent
+                }
+                if (_explorer.value.currentPath == null && _explorer.value.safTreeUri == null && snapshot.rootPath != null) {
+                    openLocalDirectory(snapshot.rootPath, resetStack = true)
+                } else if (force && _explorer.value.currentPath != null) {
+                    reloadCurrentDirectory()
+                }
             }
         }
     }
 
+    private data class SystemRefreshSnapshot(
+        val granted: Boolean,
+        val internal: StorageInfo,
+        val sd: StorageInfo,
+        val clouds: List<CloudService>,
+        val recent: List<FileEntry>,
+        val rootPath: String?
+    )
+
     private fun loadRecentImages() {
         viewModelScope.launch {
-            _recentImages.value = storageRepo.getRecentImages(12)
+            val imgs = withContext(Dispatchers.IO) { storageRepo.getRecentImages(12) }
+            if (_recentImages.value != imgs) _recentImages.value = imgs
         }
     }
 
     fun selectTab(tab: NavTab) {
-        _overlayStack.value = emptyList()
-        _currentTab.value = tab
+        if (_overlayStack.value.isNotEmpty()) {
+            _overlayStack.value = emptyList()
+        }
+        if (_currentTab.value != tab) {
+            _currentTab.value = tab
+        }
         if (tab == NavTab.HOME || tab == NavTab.FILES) {
-            refreshSystemState()
+            // Non-blocking background refresh (throttled) so tab/capsule animation runs at locked 60fps
+            refreshSystemState(force = false)
         }
     }
 
@@ -212,7 +277,10 @@ class KgManagerViewModel(application: Application) : AndroidViewModel(applicatio
         when (screen) {
             is OverlayScreen.CategoryBrowser -> loadCategory(screen.category)
             OverlayScreen.SafeFolder -> _isVaultUnlocked.value = false
-            OverlayScreen.Cloud -> _cloudServices.value = storageRepo.getCloudServices()
+            OverlayScreen.Cloud -> viewModelScope.launch {
+                val clouds = withContext(Dispatchers.IO) { storageRepo.getCloudServices() }
+                _cloudServices.value = clouds
+            }
             else -> Unit
         }
     }
@@ -338,6 +406,8 @@ class KgManagerViewModel(application: Application) : AndroidViewModel(applicatio
             }
         } else if (entry.isAudio) {
             playMusic(entry, _explorer.value.entries)
+        } else if (MediaAndArchiveEngine.isArchiveFile(entry.name, entry.mimeType)) {
+            pushOverlay(OverlayScreen.ArchiveBrowser(entry, autoExtract = false))
         } else {
             pushOverlay(OverlayScreen.Preview(entry))
         }
@@ -460,9 +530,33 @@ class KgManagerViewModel(application: Application) : AndroidViewModel(applicatio
         viewModelScope.launch {
             storageRepo.renameEntry(entry, newName)
                 .onSuccess {
-                    _messages.tryEmit("Berhasil diganti menjadi '$newName'")
+                    val trimmed = newName.trim()
+                    val updatedEntry = if (!entry.isSaf) {
+                        val newFile = File(File(entry.path).parentFile, trimmed)
+                        entry.copy(
+                            id = newFile.absolutePath,
+                            name = trimmed,
+                            path = newFile.absolutePath,
+                            mimeType = guessMimeType(trimmed)
+                        )
+                    } else {
+                        entry.copy(
+                            name = trimmed,
+                            mimeType = guessMimeType(trimmed)
+                        )
+                    }
+                    // Keep active Preview overlay synced with renamed file metadata
+                    _overlayStack.value = _overlayStack.value.map { screen ->
+                        if (screen is OverlayScreen.Preview && screen.entry.id == entry.id) {
+                            OverlayScreen.Preview(updatedEntry)
+                        } else {
+                            screen
+                        }
+                    }
+                    _messages.tryEmit("Berhasil diganti menjadi '$trimmed'")
                     reloadCurrentDirectory()
                     refreshActiveCategoryIfAny()
+                    loadRecentImages()
                 }
                 .onFailure {
                     _messages.tryEmit(it.localizedMessage ?: "Gagal mengganti nama")
@@ -809,6 +903,149 @@ class KgManagerViewModel(application: Application) : AndroidViewModel(applicatio
         }
     }
 
+    fun openExternalEditor(entry: FileEntry) {
+        if (!storageRepo.openExternalEditor(entry)) {
+            _messages.tryEmit("Tidak ada editor eksternal yang mendukung file ini")
+        }
+    }
+
+    fun primaryStorageRoot(): File = storageRepo.getPrimaryStorageRoot()
+
+    fun emitMessage(message: String) {
+        _messages.tryEmit(message)
+    }
+
+    fun toggleFavoriteMedia(mediaId: String) = viewModelScope.launch {
+        prefsRepo.toggleFavoriteMedia(mediaId)
+    }
+
+    fun copyEntryToFolder(entry: FileEntry, targetDir: File) {
+        viewModelScope.launch {
+            storageRepo.copyOrMoveToDirectory(listOf(entry), targetDir.absolutePath, move = false)
+                .onSuccess { count ->
+                    if (count > 0) {
+                        _messages.tryEmit("Disalin ke folder '${targetDir.name}'")
+                    } else {
+                        _messages.tryEmit("File tidak ditemukan untuk disalin")
+                    }
+                    reloadCurrentDirectory()
+                    _internalStorage.value = storageRepo.getInternalStorageInfo()
+                }
+                .onFailure {
+                    _messages.tryEmit(it.localizedMessage ?: "Gagal menyalin file")
+                }
+        }
+    }
+
+    fun moveEntryToFolder(entry: FileEntry, targetDir: File) {
+        viewModelScope.launch {
+            storageRepo.copyOrMoveToDirectory(listOf(entry), targetDir.absolutePath, move = true)
+                .onSuccess { count ->
+                    if (count > 0) {
+                        _messages.tryEmit("Dipindahkan ke folder '${targetDir.name}'")
+                    } else {
+                        _messages.tryEmit("File tidak ditemukan untuk dipindahkan")
+                    }
+                    reloadCurrentDirectory()
+                    refreshActiveCategoryIfAny()
+                    loadRecentImages()
+                    _internalStorage.value = storageRepo.getInternalStorageInfo()
+                }
+                .onFailure {
+                    _messages.tryEmit(it.localizedMessage ?: "Gagal memindahkan file")
+                }
+        }
+    }
+
+    fun convertMediaToPdf(entry: FileEntry, videoPositionMs: Long) {
+        if (_isBusyPdf.value) return
+        viewModelScope.launch {
+            _isBusyPdf.value = true
+            val outDir = MediaAndArchiveEngine.defaultOutputDirFor(entry, storageRepo.getPrimaryStorageRoot())
+            val result = if (entry.isVideo) {
+                MediaAndArchiveEngine.convertVideoFrameToPdf(getApplication(), entry, videoPositionMs, outDir)
+            } else {
+                MediaAndArchiveEngine.convertImageToPdf(getApplication(), entry, outDir)
+            }
+            _isBusyPdf.value = false
+            result.onSuccess { pdfFile ->
+                _messages.tryEmit("PDF tersimpan: ${pdfFile.name} di ${outDir.name}")
+                reloadCurrentDirectory()
+                _internalStorage.value = storageRepo.getInternalStorageInfo()
+            }.onFailure { err ->
+                _messages.tryEmit(err.localizedMessage ?: "Gagal mengubah menjadi PDF")
+            }
+        }
+    }
+
+    fun onMediaSavedFile(saved: File) {
+        val newEntry = FileEntry(
+            id = saved.absolutePath,
+            name = saved.name,
+            path = saved.absolutePath,
+            isDirectory = false,
+            sizeBytes = saved.length(),
+            lastModified = saved.lastModified(),
+            mimeType = guessMimeType(saved.name),
+            isSaf = false
+        )
+        val stack = _overlayStack.value
+        _overlayStack.value = if (stack.lastOrNull() is OverlayScreen.MediaEditor) {
+            stack.dropLast(1).dropLastWhile { it is OverlayScreen.Preview } + OverlayScreen.Preview(newEntry)
+        } else {
+            stack + OverlayScreen.Preview(newEntry)
+        }
+        reloadCurrentDirectory()
+        refreshActiveCategoryIfAny()
+        loadRecentImages()
+        _internalStorage.value = storageRepo.getInternalStorageInfo()
+        _messages.tryEmit("Tersimpan: ${saved.name}")
+    }
+
+    fun handleIncomingIntent(intent: Intent?) {
+        if (intent == null) return
+        if (intent.getBooleanExtra(MusicPlaybackService.EXTRA_OPEN_MUSIC_PLAYER, false)) {
+            if (musicPlayer.state.value.currentTrack != null) {
+                setShowFullMusicPlayer(true)
+            }
+            return
+        }
+        val action = intent.action ?: return
+        if (action != Intent.ACTION_VIEW && action != Intent.ACTION_SEND) return
+
+        val uri: Uri? = when (action) {
+            Intent.ACTION_VIEW -> intent.data
+            Intent.ACTION_SEND -> {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                    intent.getParcelableExtra(Intent.EXTRA_STREAM, Uri::class.java)
+                } else {
+                    @Suppress("DEPRECATION")
+                    intent.getParcelableExtra(Intent.EXTRA_STREAM)
+                }
+            }
+            else -> null
+        }
+        if (uri == null) return
+
+        val autoExtract = intent.component?.className?.endsWith("ExtractArchiveAlias") == true
+        val entry = MediaAndArchiveEngine.resolveExternalUriToEntry(
+            context = getApplication(),
+            uri = uri,
+            fallbackMime = intent.type
+        )
+        when {
+            autoExtract || MediaAndArchiveEngine.isArchiveFile(entry.name, entry.mimeType) -> {
+                pushOverlay(OverlayScreen.ArchiveBrowser(entry, autoExtract = autoExtract))
+            }
+            entry.isAudio -> {
+                playMusic(entry, listOf(entry))
+            }
+            else -> {
+                pushOverlay(OverlayScreen.Preview(entry))
+            }
+        }
+    }
+
     // Built-in Music Player controls
     fun playMusic(entry: FileEntry, queue: List<FileEntry> = listOf(entry)) {
         musicPlayer.playTrack(entry, queue)
@@ -839,6 +1076,313 @@ class KgManagerViewModel(application: Application) : AndroidViewModel(applicatio
         val trackId = musicState.value.currentTrack?.id ?: return
         viewModelScope.launch {
             prefsRepo.toggleFavoriteTrack(trackId)
+        }
+    }
+
+    // Zero-link Firestore In-App Updater + Admin Release Panel
+    private val _updateState = MutableStateFlow(AppUpdateUiState())
+    val updateState: StateFlow<AppUpdateUiState> = _updateState.asStateFlow()
+
+    val isAdminUser: StateFlow<Boolean> = authUser.map { user ->
+        appReleaseRepo.isAdminUser(user)
+    }.stateIn(
+        scope = viewModelScope,
+        started = SharingStarted.WhileSubscribed(5000),
+        initialValue = appReleaseRepo.isAdminUser(cloudBackupRepo.currentUser)
+    )
+
+    fun openAdminReleasePanel(activity: Activity) {
+        val curUser = cloudBackupRepo.currentUser
+        if (curUser != null) {
+            if (appReleaseRepo.isAdminUser(curUser)) {
+                _updateState.value = _updateState.value.copy(
+                    showAdminDialog = true,
+                    adminFeedback = null,
+                    adminFeedbackIsError = false
+                )
+            } else {
+                _messages.tryEmit("Akun ini bukan admin rilis KG Manager")
+            }
+            return
+        }
+        viewModelScope.launch {
+            _messages.tryEmit("Silakan masuk dengan akun Google admin…")
+            val result = cloudBackupRepo.signInWithGoogle(activity)
+            result.onSuccess { signedUser ->
+                if (appReleaseRepo.isAdminUser(signedUser)) {
+                    _updateState.value = _updateState.value.copy(
+                        showAdminDialog = true,
+                        adminFeedback = null,
+                        adminFeedbackIsError = false
+                    )
+                } else {
+                    _messages.tryEmit("Akun ${signedUser.email ?: ""} bukan admin rilis")
+                }
+            }.onFailure { err ->
+                _messages.tryEmit(err.localizedMessage ?: "Login admin dibatalkan")
+            }
+        }
+    }
+
+    fun dismissAdminDialog() {
+        if (!_updateState.value.isAdminBusy) {
+            _updateState.value = _updateState.value.copy(
+                showAdminDialog = false,
+                adminFeedback = null,
+                adminFeedbackIsError = false,
+                fetchedAdminDraft = null
+            )
+        }
+    }
+
+    fun dismissUpdateDialog() {
+        if (!_updateState.value.isDownloading) {
+            _updateState.value = _updateState.value.copy(showUpdateDialog = false)
+        }
+    }
+
+    fun openAvailableUpdateDialog() {
+        if (_updateState.value.availableRelease != null) {
+            _updateState.value = _updateState.value.copy(showUpdateDialog = true)
+        }
+    }
+
+    fun checkForAppUpdate(isAutoCheck: Boolean = false) {
+        if (_updateState.value.isChecking || _updateState.value.isDownloading) return
+
+        if (!isAutoCheck) {
+            _updateState.value = _updateState.value.copy(
+                isChecking = true,
+                isError = false,
+                isUpToDate = false,
+                statusMessage = null
+            )
+        }
+
+        viewModelScope.launch {
+            val result = appReleaseRepo.fetchLatestRelease(
+                currentVersionName = BuildConfig.VERSION_NAME,
+                currentVersionCode = BuildConfig.VERSION_CODE
+            )
+            result.onSuccess { release ->
+                when {
+                    release != null && release.isNewer -> {
+                        _updateState.value = _updateState.value.copy(
+                            isChecking = false,
+                            isUpToDate = false,
+                            isError = false,
+                            availableRelease = release,
+                            downloadedApk = null,
+                            showUpdateDialog = true,
+                            statusMessage = "Tersedia versi baru v${release.versionName}!"
+                        )
+                    }
+                    !isAutoCheck -> {
+                        _updateState.value = _updateState.value.copy(
+                            isChecking = false,
+                            isUpToDate = true,
+                            isError = false,
+                            availableRelease = release,
+                            downloadedApk = null,
+                            showUpdateDialog = false,
+                            statusMessage = "Sudah versi terbaru (v${BuildConfig.VERSION_NAME})"
+                        )
+                        _messages.tryEmit("KG Manager sudah versi terbaru")
+                    }
+                    else -> {
+                        // Silent on startup when already up-to-date or no release published yet
+                        if (release != null) {
+                            _updateState.value = _updateState.value.copy(
+                                availableRelease = release,
+                                isUpToDate = true
+                            )
+                        }
+                    }
+                }
+            }.onFailure {
+                if (!isAutoCheck) {
+                    _updateState.value = _updateState.value.copy(
+                        isChecking = false,
+                        isUpToDate = false,
+                        isError = true,
+                        statusMessage = "Gagal memeriksa pembaruan. Periksa koneksi internet."
+                    )
+                }
+            }
+        }
+    }
+
+    fun fetchAdminDraftFromGithub(rawGithubUrl: String) {
+        val cleaned = rawGithubUrl.trim()
+        if (cleaned.isEmpty() || _updateState.value.isAdminBusy) return
+        _updateState.value = _updateState.value.copy(
+            isAdminBusy = true,
+            adminFeedback = "Mengambil info rilis terbaru dari GitHub…",
+            adminFeedbackIsError = false
+        )
+        viewModelScope.launch {
+            prefsRepo.setUpdateSourceUrl(cleaned)
+            when (
+                val res = AppUpdateChecker.checkForUpdate(
+                    rawSourceUrl = cleaned,
+                    currentVersionName = BuildConfig.VERSION_NAME,
+                    currentVersionCode = BuildConfig.VERSION_CODE
+                )
+            ) {
+                is UpdateCheckResult.Success -> {
+                    val info = res.release
+                    _updateState.value = _updateState.value.copy(
+                        isAdminBusy = false,
+                        fetchedAdminDraft = info,
+                        adminFeedback = "Info v${info.versionName} berhasil dimuat. Cek lalu tekan Terbitkan Update.",
+                        adminFeedbackIsError = false
+                    )
+                }
+                is UpdateCheckResult.Error -> {
+                    _updateState.value = _updateState.value.copy(
+                        isAdminBusy = false,
+                        adminFeedback = res.message,
+                        adminFeedbackIsError = true
+                    )
+                }
+            }
+        }
+    }
+
+    fun publishAdminRelease(
+        versionName: String,
+        versionCode: Int,
+        changelog: String,
+        apkUrl: String,
+        releasePageUrl: String,
+        fileName: String,
+        sizeBytes: Long
+    ) {
+        if (_updateState.value.isAdminBusy) return
+        _updateState.value = _updateState.value.copy(
+            isAdminBusy = true,
+            adminFeedback = "Menerbitkan pembaruan ke semua pengguna…",
+            adminFeedbackIsError = false
+        )
+        viewModelScope.launch {
+            val res = appReleaseRepo.publishRelease(
+                versionName = versionName,
+                versionCode = versionCode,
+                changelog = changelog,
+                apkUrl = apkUrl,
+                releasePageUrl = releasePageUrl,
+                apkFileName = fileName,
+                apkSizeBytes = sizeBytes
+            )
+            res.onSuccess {
+                _updateState.value = _updateState.value.copy(
+                    isAdminBusy = false,
+                    showAdminDialog = false,
+                    adminFeedback = null,
+                    adminFeedbackIsError = false,
+                    fetchedAdminDraft = null
+                )
+                _messages.tryEmit("Update v${versionName.removePrefix("v")} berhasil diterbitkan!")
+                checkForAppUpdate(isAutoCheck = true)
+            }.onFailure { err ->
+                _updateState.value = _updateState.value.copy(
+                    isAdminBusy = false,
+                    adminFeedback = err.localizedMessage ?: "Gagal menerbitkan pembaruan.",
+                    adminFeedbackIsError = true
+                )
+            }
+        }
+    }
+
+    fun clearPublishedRelease() {
+        if (_updateState.value.isAdminBusy) return
+        _updateState.value = _updateState.value.copy(isAdminBusy = true, adminFeedback = null)
+        viewModelScope.launch {
+            appReleaseRepo.clearPublishedRelease().onSuccess {
+                _updateState.value = _updateState.value.copy(
+                    isAdminBusy = false,
+                    showAdminDialog = false,
+                    availableRelease = null,
+                    downloadedApk = null,
+                    fetchedAdminDraft = null,
+                    statusMessage = "Tidak ada rilis aktif saat ini."
+                )
+                _messages.tryEmit("Rilis aktif berhasil dihapus")
+            }.onFailure { err ->
+                _updateState.value = _updateState.value.copy(
+                    isAdminBusy = false,
+                    adminFeedback = err.localizedMessage ?: "Gagal menghapus rilis.",
+                    adminFeedbackIsError = true
+                )
+            }
+        }
+    }
+
+    fun downloadAndInstallUpdate() {
+        val release = _updateState.value.availableRelease ?: return
+        if (_updateState.value.isDownloading) return
+
+        _updateState.value = _updateState.value.copy(
+            isDownloading = true,
+            downloadProgress = 0f,
+            downloadedBytes = 0L,
+            totalBytes = release.apkSizeBytes,
+            isError = false,
+            statusMessage = "Mengunduh v${release.versionName}…"
+        )
+
+        viewModelScope.launch {
+            when (
+                val dl = AppUpdateChecker.downloadApk(
+                    context = getApplication(),
+                    release = release
+                ) { progress, downloaded, total ->
+                    _updateState.value = _updateState.value.copy(
+                        downloadProgress = progress,
+                        downloadedBytes = downloaded,
+                        totalBytes = total
+                    )
+                }
+            ) {
+                is ApkDownloadResult.Success -> {
+                    _updateState.value = _updateState.value.copy(
+                        isDownloading = false,
+                        downloadProgress = 1f,
+                        downloadedApk = dl.file,
+                        statusMessage = "APK siap dipasang (v${release.versionName})"
+                    )
+                    installDownloadedApk(dl.file)
+                }
+                is ApkDownloadResult.Error -> {
+                    _updateState.value = _updateState.value.copy(
+                        isDownloading = false,
+                        isError = true,
+                        statusMessage = dl.message
+                    )
+                }
+            }
+        }
+    }
+
+    fun installDownloadedApk(apkFile: java.io.File) {
+        val res = AppUpdateChecker.launchApkInstaller(getApplication(), apkFile)
+        res.onSuccess { launchedInstaller ->
+            if (!launchedInstaller) {
+                _messages.tryEmit("Izinkan 'Instal aplikasi tidak dikenal' lalu tekan Pasang Sekarang")
+            }
+        }.onFailure {
+            _messages.tryEmit("Gagal membuka pemasang APK")
+        }
+    }
+
+    fun openUpdateLinkInBrowser(url: String) {
+        runCatching {
+            val intent = Intent(Intent.ACTION_VIEW, Uri.parse(url)).apply {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            getApplication<Application>().startActivity(intent)
+        }.onFailure {
+            _messages.tryEmit("Tidak dapat membuka browser")
         }
     }
 

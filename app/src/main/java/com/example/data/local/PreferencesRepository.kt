@@ -36,9 +36,11 @@ class PreferencesRepository(private val context: Context) {
         val FONT_STYLE = stringPreferencesKey("font_style")
         val SAF_TREE_URIS = stringSetPreferencesKey("saf_tree_uris")
         val FAVORITE_TRACK_IDS = stringSetPreferencesKey("favorite_track_ids")
+        val FAVORITE_MEDIA_IDS = stringSetPreferencesKey("favorite_media_ids")
         val SERVER_PORT = intPreferencesKey("server_port")
         val PIN_HASH = stringPreferencesKey("vault_pin_hash")
         val PIN_SALT = stringPreferencesKey("vault_pin_salt")
+        val UPDATE_SOURCE_URL = stringPreferencesKey("update_source_url")
     }
 
     val preferencesFlow: Flow<AppPreferences> = context.kgDataStore.data
@@ -63,9 +65,11 @@ class PreferencesRepository(private val context: Context) {
                 fontStyle = AppFontStyle.fromKey(prefs[Keys.FONT_STYLE] ?: AppFontStyle.DEFAULT.key),
                 safTreeUris = prefs[Keys.SAF_TREE_URIS] ?: emptySet(),
                 favoriteTrackIds = prefs[Keys.FAVORITE_TRACK_IDS] ?: emptySet(),
+                favoriteMediaIds = prefs[Keys.FAVORITE_MEDIA_IDS] ?: emptySet(),
                 serverPort = prefs[Keys.SERVER_PORT] ?: 8080,
                 pinHash = prefs[Keys.PIN_HASH] ?: "",
-                pinSalt = prefs[Keys.PIN_SALT] ?: ""
+                pinSalt = prefs[Keys.PIN_SALT] ?: "",
+                updateSourceUrl = prefs[Keys.UPDATE_SOURCE_URL] ?: ""
             )
         }
 
@@ -103,6 +107,10 @@ class PreferencesRepository(private val context: Context) {
         context.kgDataStore.edit { it[Keys.FONT_STYLE] = style.key }
     }
 
+    suspend fun setUpdateSourceUrl(url: String) {
+        context.kgDataStore.edit { it[Keys.UPDATE_SOURCE_URL] = url.trim() }
+    }
+
     suspend fun addSafTreeUri(uriString: String) {
         context.kgDataStore.edit { prefs ->
             val current = prefs[Keys.SAF_TREE_URIS] ?: emptySet()
@@ -121,6 +129,13 @@ class PreferencesRepository(private val context: Context) {
         context.kgDataStore.edit { prefs ->
             val current = prefs[Keys.FAVORITE_TRACK_IDS] ?: emptySet()
             prefs[Keys.FAVORITE_TRACK_IDS] = if (trackId in current) current - trackId else current + trackId
+        }
+    }
+
+    suspend fun toggleFavoriteMedia(mediaId: String) {
+        context.kgDataStore.edit { prefs ->
+            val current = prefs[Keys.FAVORITE_MEDIA_IDS] ?: emptySet()
+            prefs[Keys.FAVORITE_MEDIA_IDS] = if (mediaId in current) current - mediaId else current + mediaId
         }
     }
 
