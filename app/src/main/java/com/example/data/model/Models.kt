@@ -15,7 +15,7 @@ enum class FileCategory(
 ) {
     IMAGES("Gambar", setOf("jpg", "jpeg", "png", "webp", "gif", "bmp", "heic", "heif")),
     VIDEOS("Video", setOf("mp4", "mkv", "avi", "mov", "webm", "3gp", "flv", "wmv")),
-    AUDIO("Audio", setOf("mp3", "wav", "ogg", "flac", "m4a", "aac", "opus", "wma")),
+    AUDIO("Music", setOf("mp3", "wav", "ogg", "flac", "m4a", "aac", "opus", "wma")),
     DOCUMENTS("Dokumen", setOf("pdf", "doc", "docx", "xls", "xlsx", "ppt", "pptx", "txt", "md", "csv", "rtf", "odt", "json", "xml")),
     ARCHIVES("Arsip", setOf("zip", "rar", "7z", "tar", "gz", "bz2", "xz", "iso")),
     APPS("Aplikasi", setOf("apk", "xapk", "apks", "aab"))
@@ -30,6 +30,29 @@ enum class SortOption(val label: String) {
 
 enum class SortDirection {
     ASC, DESC
+}
+
+enum class CategorySortMode(
+    val label: String,
+    val option: SortOption,
+    val direction: SortDirection
+) {
+    NEWEST_FIRST("Tanggal terbaru", SortOption.DATE, SortDirection.DESC),
+    OLDEST_FIRST("Tanggal terlama", SortOption.DATE, SortDirection.ASC),
+    NAME_ASC("Nama A ke Z", SortOption.NAME, SortDirection.ASC),
+    NAME_DESC("Nama Z ke A", SortOption.NAME, SortDirection.DESC),
+    SIZE_DESC("Ukuran terbesar", SortOption.SIZE, SortDirection.DESC),
+    SIZE_ASC("Ukuran terkecil", SortOption.SIZE, SortDirection.ASC)
+}
+
+enum class AppThemeMode(val key: String, val label: String) {
+    SYSTEM("system", "Sistem"),
+    LIGHT("light", "Terang"),
+    DARK("dark", "Gelap");
+
+    companion object {
+        fun fromKey(key: String?): AppThemeMode = entries.find { it.key == key } ?: SYSTEM
+    }
 }
 
 enum class AppFontStyle(val key: String, val label: String, val subtitle: String) {
@@ -132,6 +155,7 @@ data class ServerStatus(
 
 @Immutable
 data class AppPreferences(
+    val themeMode: AppThemeMode = AppThemeMode.SYSTEM,
     val isDarkMode: Boolean = false,
     val showHiddenFiles: Boolean = false,
     val isGridMode: Boolean = false,
@@ -139,6 +163,7 @@ data class AppPreferences(
     val enableSlidingCapsule: Boolean = true,
     val fontStyle: AppFontStyle = AppFontStyle.DEFAULT,
     val safTreeUris: Set<String> = emptySet(),
+    val favoriteTrackIds: Set<String> = emptySet(),
     val serverPort: Int = 8080,
     val pinHash: String = "",
     val pinSalt: String = ""
@@ -154,6 +179,7 @@ data class ClipboardState(
 
 sealed interface OverlayScreen {
     data class CategoryBrowser(val category: FileCategory) : OverlayScreen
+    data object Share : OverlayScreen
     data object Scanner : OverlayScreen
     data object SafeFolder : OverlayScreen
     data object Trash : OverlayScreen

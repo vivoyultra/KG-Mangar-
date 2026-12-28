@@ -1,10 +1,14 @@
 package com.example.ui.components
 
 import android.os.Build
+import android.view.WindowManager
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -17,12 +21,14 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
@@ -33,10 +39,13 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.rounded.BrightnessAuto
+import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.DarkMode
 import androidx.compose.material.icons.rounded.Folder
 import androidx.compose.material.icons.rounded.Home
 import androidx.compose.material.icons.rounded.Info
+import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.LightMode
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Settings
@@ -46,11 +55,14 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.material3.ripple
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -62,14 +74,18 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shadow
 import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.onClick
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.selected
@@ -83,11 +99,43 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
+import androidx.compose.ui.window.DialogWindowProvider
+import androidx.compose.ui.window.Popup
+import androidx.compose.ui.window.PopupProperties
 import kotlin.math.abs
 import kotlin.math.roundToInt
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import com.example.R
+import com.example.data.model.AppThemeMode
 import com.example.data.model.NavTab
 import com.example.ui.theme.LocalGlassTokens
+
+/**
+ * Lightweight, GPU-friendly staggered entrance animation (alpha + gentle vertical slide)
+ * designed to stay butter-smooth even on low-end phones.
+ */
+@Composable
+fun Modifier.softEntrance(index: Int = 0): Modifier {
+    val progress = remember { Animatable(0f) }
+    val density = LocalDensity.current
+    val slidePx = with(density) { 12.dp.toPx() }
+    LaunchedEffect(Unit) {
+        val delayMs = (index.coerceIn(0, 6) * 38L)
+        if (delayMs > 0L) delay(delayMs)
+        progress.animateTo(
+            targetValue = 1f,
+            animationSpec = tween(durationMillis = 260, easing = FastOutSlowInEasing)
+        )
+    }
+    return this.graphicsLayer {
+        val v = progress.value
+        alpha = v
+        translationY = (1f - v) * slidePx
+    }
+}
 
 @Composable
 fun LiquidGlassBackground(
@@ -104,15 +152,15 @@ fun LiquidGlassBackground(
                 )
             )
     ) {
-        // Atmospheric glowing liquid orbs beneath frosted cards
-        val blurMod = if (tokens.enableBlur && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-            Modifier.blur(56.dp)
-        } else Modifier
-
+        // Lightweight cached radial orbs beneath frosted cards (avoids heavy continuous blur on low-end GPUs)
         Box(
             modifier = Modifier
                 .fillMaxSize()
-                .then(blurMod)
+                .then(
+                    if (tokens.enableBlur && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                        Modifier.graphicsLayer().blur(44.dp)
+                    } else Modifier
+                )
         ) {
             Box(
                 modifier = Modifier
@@ -227,15 +275,281 @@ fun GlassCircleButton(
     }
 }
 
+fun focusedGlassSurfaceColor(isDark: Boolean): Color {
+    return if (isDark) Color(0xF21E2A47) else Color(0xF6FFFFFF)
+}
+
+fun focusedGlassBorderBrush(isDark: Boolean): Brush {
+    return if (isDark) {
+        Brush.verticalGradient(
+            listOf(Color(0xE0FFFFFF), Color(0x45FFFFFF), Color(0x99FFFFFF))
+        )
+    } else {
+        Brush.verticalGradient(
+            listOf(Color(0xFFFFFFFF), Color(0x70FFFFFF), Color(0xC8FFFFFF))
+        )
+    }
+}
+
+fun focusedGlassShadowColor(isDark: Boolean): Color {
+    return if (isDark) Color(0x66000000) else Color(0x33243B6B)
+}
+
+/**
+ * Non-dimmed Focused Liquid Glass modal dialog.
+ * Removes the OS dim scrim so the background stays crisp and bright while the glass card pops in focus.
+ */
+@Composable
+fun FocusedGlassDialog(
+    onDismissRequest: () -> Unit,
+    modifier: Modifier = Modifier,
+    title: (@Composable () -> Unit)? = null,
+    content: (@Composable ColumnScope.() -> Unit)? = null,
+    dismissButton: (@Composable () -> Unit)? = null,
+    confirmButton: (@Composable () -> Unit)? = null
+) {
+    val tokens = LocalGlassTokens.current
+    val shape = RoundedCornerShape(28.dp)
+
+    Dialog(
+        onDismissRequest = onDismissRequest,
+        properties = DialogProperties(
+            usePlatformDefaultWidth = false,
+            decorFitsSystemWindows = false
+        )
+    ) {
+        val view = LocalView.current
+        SideEffect {
+            val window = (view.parent as? DialogWindowProvider)?.window
+            window?.setDimAmount(0f)
+            window?.clearFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND)
+        }
+
+        val entrance = remember { Animatable(0f) }
+        LaunchedEffect(Unit) {
+            entrance.animateTo(
+                targetValue = 1f,
+                animationSpec = tween(durationMillis = 180, easing = FastOutSlowInEasing)
+            )
+        }
+
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(Color.Transparent)
+                .clickable(
+                    interactionSource = remember { MutableInteractionSource() },
+                    indication = null,
+                    onClick = onDismissRequest
+                ),
+            contentAlignment = Alignment.Center
+        ) {
+            Box(
+                modifier = modifier
+                    .padding(horizontal = 24.dp)
+                    .widthIn(max = 380.dp)
+                    .fillMaxWidth()
+                    .graphicsLayer {
+                        val v = entrance.value
+                        alpha = v
+                        scaleX = 0.94f + 0.06f * v
+                        scaleY = 0.94f + 0.06f * v
+                    }
+                    .shadow(
+                        elevation = 24.dp,
+                        shape = shape,
+                        ambientColor = focusedGlassShadowColor(tokens.isDark),
+                        spotColor = focusedGlassShadowColor(tokens.isDark)
+                    )
+                    .clip(shape)
+                    .background(focusedGlassSurfaceColor(tokens.isDark))
+                    .border(1.2.dp, focusedGlassBorderBrush(tokens.isDark), shape)
+                    .clickable(
+                        interactionSource = remember { MutableInteractionSource() },
+                        indication = null,
+                        onClick = {}
+                    )
+                    .padding(22.dp)
+            ) {
+                Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
+                    if (title != null) {
+                        Box(modifier = Modifier.fillMaxWidth()) {
+                            androidx.compose.material3.ProvideTextStyle(
+                                value = MaterialTheme.typography.titleLarge.copy(
+                                    fontWeight = FontWeight.Bold,
+                                    color = tokens.textPrimary
+                                )
+                            ) {
+                                title()
+                            }
+                        }
+                    }
+                    if (content != null) {
+                        Column(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            androidx.compose.material3.ProvideTextStyle(
+                                value = MaterialTheme.typography.bodyMedium.copy(
+                                    color = tokens.textPrimary
+                                )
+                            ) {
+                                content()
+                            }
+                        }
+                    }
+                    if (dismissButton != null || confirmButton != null) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            dismissButton?.invoke()
+                            confirmButton?.invoke()
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+/**
+ * Non-dimmed Focused Liquid Glass dropdown menu anchored inside a parent Box.
+ */
+@Composable
+fun FocusedGlassDropdownMenu(
+    expanded: Boolean,
+    onDismissRequest: () -> Unit,
+    modifier: Modifier = Modifier,
+    offsetY: Dp = 50.dp,
+    minWidth: Dp = 172.dp,
+    content: @Composable ColumnScope.() -> Unit
+) {
+    if (!expanded) return
+    val tokens = LocalGlassTokens.current
+    val density = LocalDensity.current
+    val shape = RoundedCornerShape(22.dp)
+    val offsetYPx = with(density) { offsetY.roundToPx() }
+
+    Popup(
+        alignment = Alignment.TopEnd,
+        offset = IntOffset(0, offsetYPx),
+        onDismissRequest = onDismissRequest,
+        properties = PopupProperties(focusable = true)
+    ) {
+        val entrance = remember { Animatable(0f) }
+        LaunchedEffect(Unit) {
+            entrance.animateTo(
+                targetValue = 1f,
+                animationSpec = tween(durationMillis = 160, easing = FastOutSlowInEasing)
+            )
+        }
+        Column(
+            modifier = modifier
+                .widthIn(min = minWidth, max = 264.dp)
+                .graphicsLayer {
+                    val v = entrance.value
+                    alpha = v
+                    scaleX = 0.92f + 0.08f * v
+                    scaleY = 0.92f + 0.08f * v
+                    transformOrigin = TransformOrigin(1f, 0f)
+                }
+                .shadow(
+                    elevation = 20.dp,
+                    shape = shape,
+                    ambientColor = focusedGlassShadowColor(tokens.isDark),
+                    spotColor = focusedGlassShadowColor(tokens.isDark)
+                )
+                .clip(shape)
+                .background(focusedGlassSurfaceColor(tokens.isDark))
+                .border(1.2.dp, focusedGlassBorderBrush(tokens.isDark), shape)
+                .padding(6.dp),
+            verticalArrangement = Arrangement.spacedBy(2.dp),
+            content = content
+        )
+    }
+}
+
+@Composable
+fun FocusedGlassMenuItem(
+    label: String,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    icon: ImageVector? = null,
+    selected: Boolean = false,
+    testTag: String? = null
+) {
+    val tokens = LocalGlassTokens.current
+    val bgColor = if (selected) {
+        tokens.accent.copy(alpha = if (tokens.isDark) 0.24f else 0.14f)
+    } else Color.Transparent
+    val fgColor = if (selected) tokens.accent else tokens.textPrimary
+
+    Row(
+        modifier = modifier
+            .fillMaxWidth()
+            .heightIn(min = 48.dp)
+            .clip(RoundedCornerShape(15.dp))
+            .background(bgColor)
+            .then(if (testTag != null) Modifier.testTag(testTag) else Modifier)
+            .clickable(
+                interactionSource = remember { MutableInteractionSource() },
+                indication = ripple(color = tokens.accent.copy(alpha = 0.25f)),
+                onClick = onClick
+            )
+            .padding(horizontal = 14.dp, vertical = 10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(10.dp)
+    ) {
+        if (icon != null) {
+            Icon(
+                imageVector = icon,
+                contentDescription = null,
+                tint = fgColor,
+                modifier = Modifier.size(19.dp)
+            )
+        }
+        Text(
+            text = label,
+            style = MaterialTheme.typography.bodyMedium.copy(
+                fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium
+            ),
+            color = fgColor,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.weight(1f, fill = false)
+        )
+        if (selected) {
+            Spacer(Modifier.weight(1f))
+            Icon(
+                imageVector = Icons.Rounded.Check,
+                contentDescription = "Aktif",
+                tint = tokens.accent,
+                modifier = Modifier.size(18.dp)
+            )
+        }
+    }
+}
+
 @Composable
 fun KgTopBar(
-    isDarkMode: Boolean,
-    onToggleDarkMode: () -> Unit,
+    themeMode: AppThemeMode,
+    onSelectThemeMode: (AppThemeMode) -> Unit,
     modifier: Modifier = Modifier,
     showSearchButton: Boolean = false,
     onSearchClick: (() -> Unit)? = null
 ) {
     val tokens = LocalGlassTokens.current
+    var showThemeMenu by remember { mutableStateOf(false) }
+    val arrowRotation by animateFloatAsState(
+        targetValue = if (showThemeMenu) 180f else 0f,
+        animationSpec = tween(durationMillis = 180, easing = FastOutSlowInEasing),
+        label = "theme_dropdown_arrow"
+    )
+    val pillShape = RoundedCornerShape(22.dp)
+    val themeCd = stringResource(R.string.cd_toggle_theme)
+
     Row(
         modifier = modifier
             .fillMaxWidth()
@@ -274,17 +588,79 @@ fun KgTopBar(
                     )
                 }
             }
-            GlassCircleButton(
-                onClick = onToggleDarkMode,
-                contentDescription = stringResource(R.string.cd_toggle_theme),
-                testTag = "toggle_theme_button"
-            ) {
-                Icon(
-                    imageVector = if (isDarkMode) Icons.Rounded.LightMode else Icons.Rounded.DarkMode,
-                    contentDescription = stringResource(R.string.cd_toggle_theme),
-                    tint = tokens.textPrimary,
-                    modifier = Modifier.size(20.dp)
-                )
+            Box {
+                Row(
+                    modifier = Modifier
+                        .minimumInteractiveComponentSize()
+                        .testTag("theme_dropdown_button")
+                        .semantics {
+                            role = Role.DropdownList
+                            contentDescription = "$themeCd: ${themeMode.label}"
+                        }
+                        .shadow(
+                            elevation = 8.dp,
+                            shape = pillShape,
+                            ambientColor = Color(0x1A2D4680),
+                            spotColor = Color(0x1A2D4680)
+                        )
+                        .height(42.dp)
+                        .clip(pillShape)
+                        .background(tokens.cardSurface.copy(alpha = if (tokens.isDark) 0.18f else 0.88f))
+                        .border(
+                            1.dp,
+                            Brush.linearGradient(listOf(tokens.cardBorderTop, tokens.cardBorderBottom)),
+                            pillShape
+                        )
+                        .clickable(
+                            interactionSource = remember { MutableInteractionSource() },
+                            indication = ripple(bounded = true, color = tokens.accent.copy(alpha = 0.25f)),
+                            onClick = { showThemeMenu = !showThemeMenu }
+                        )
+                        .padding(start = 14.dp, end = 9.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(3.dp)
+                ) {
+                    Text(
+                        text = themeMode.label,
+                        style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
+                        color = tokens.textPrimary,
+                        maxLines = 1
+                    )
+                    Icon(
+                        imageVector = Icons.Rounded.KeyboardArrowDown,
+                        contentDescription = null,
+                        tint = tokens.textPrimary,
+                        modifier = Modifier
+                            .size(19.dp)
+                            .graphicsLayer { rotationZ = arrowRotation }
+                    )
+                }
+
+                FocusedGlassDropdownMenu(
+                    expanded = showThemeMenu,
+                    onDismissRequest = { showThemeMenu = false },
+                    offsetY = 50.dp,
+                    minWidth = 160.dp,
+                    modifier = Modifier.testTag("theme_dropdown_menu")
+                ) {
+                    AppThemeMode.entries.forEach { mode ->
+                        val icon = when (mode) {
+                            AppThemeMode.SYSTEM -> Icons.Rounded.BrightnessAuto
+                            AppThemeMode.LIGHT -> Icons.Rounded.LightMode
+                            AppThemeMode.DARK -> Icons.Rounded.DarkMode
+                        }
+                        FocusedGlassMenuItem(
+                            label = mode.label,
+                            icon = icon,
+                            selected = mode == themeMode,
+                            testTag = "theme_option_${mode.key}",
+                            onClick = {
+                                showThemeMenu = false
+                                onSelectThemeMode(mode)
+                            }
+                        )
+                    }
+                }
             }
         }
     }
@@ -339,46 +715,42 @@ fun FloatingGlassNavBar(
     val tokens = LocalGlassTokens.current
     val haptic = LocalHapticFeedback.current
     val density = LocalDensity.current
+    val scope = rememberCoroutineScope()
     val tabs = NavTab.entries
     val selectedIndex = tabs.indexOf(currentTab).coerceAtLeast(0)
 
     // Gesture state for Liquid Glass elastic press-and-scrub capsule
+    // Separate quick taps (smooth glide) from hold/drag (symmetrical floating lens swell)
     var isFloating by remember { mutableStateOf(false) }
     var isDragging by remember { mutableStateOf(false) }
     var hoveredIndex by remember { mutableIntStateOf(selectedIndex) }
     var dragOffsetPx by remember { mutableFloatStateOf(0f) }
 
-    // Keep hovered index synced when tab changes externally while not scrubbing
     if (!isFloating && hoveredIndex != selectedIndex) {
         hoveredIndex = selectedIndex
     }
 
-    // Whole bar gently lifts/inflates slightly while holding the glass capsule
+    // Whole bar gently lifts slightly while holding the glass capsule
     val barScale by animateFloatAsState(
-        targetValue = if (isFloating && enableSlidingCapsule) 1.025f else 1f,
-        animationSpec = spring(dampingRatio = 0.72f, stiffness = Spring.StiffnessMedium),
+        targetValue = if (isFloating && enableSlidingCapsule) 1.02f else 1f,
+        animationSpec = spring(dampingRatio = 0.78f, stiffness = Spring.StiffnessMedium),
         label = "pill_bar_scale"
     )
 
-    // Capsule lens expands ("mengembang") and lifts while pressed/floating
+    // Capsule lens expands SYMMETRICALLY past BOTH top and bottom pill track edges (translationY = 0f)
     val capsuleScaleX by animateFloatAsState(
-        targetValue = if (isFloating && enableSlidingCapsule) 1.16f else 1f,
-        animationSpec = spring(dampingRatio = 0.65f, stiffness = Spring.StiffnessMediumLow),
+        targetValue = if (isFloating && enableSlidingCapsule) 1.15f else 1f,
+        animationSpec = spring(dampingRatio = 0.72f, stiffness = Spring.StiffnessMediumLow),
         label = "capsule_scale_x"
     )
     val capsuleScaleY by animateFloatAsState(
-        targetValue = if (isFloating && enableSlidingCapsule) 1.28f else 1f,
-        animationSpec = spring(dampingRatio = 0.65f, stiffness = Spring.StiffnessMediumLow),
+        targetValue = if (isFloating && enableSlidingCapsule) 1.32f else 1f,
+        animationSpec = spring(dampingRatio = 0.72f, stiffness = Spring.StiffnessMediumLow),
         label = "capsule_scale_y"
-    )
-    val capsuleLiftPx by animateFloatAsState(
-        targetValue = if (isFloating && enableSlidingCapsule) with(density) { (-2.5).dp.toPx() } else 0f,
-        animationSpec = spring(dampingRatio = 0.72f, stiffness = Spring.StiffnessMedium),
-        label = "capsule_lift"
     )
     val lensAlpha by animateFloatAsState(
         targetValue = if (isFloating && enableSlidingCapsule) 1f else 0f,
-        animationSpec = spring(stiffness = Spring.StiffnessMedium),
+        animationSpec = tween(durationMillis = 160, easing = FastOutSlowInEasing),
         label = "capsule_lens_alpha"
     )
 
@@ -386,7 +758,7 @@ fun FloatingGlassNavBar(
         modifier = modifier
             .fillMaxWidth()
             .navigationBarsPadding()
-            .padding(horizontal = 24.dp, vertical = 14.dp),
+            .padding(horizontal = 24.dp, vertical = 16.dp),
         contentAlignment = Alignment.Center
     ) {
         BoxWithConstraints(
@@ -405,15 +777,15 @@ fun FloatingGlassNavBar(
             val tabWidthPx = (trackWidthPx / tabs.size).coerceAtLeast(1f)
             val maxOffsetPx = (trackWidthPx - tabWidthPx).coerceAtLeast(0f)
 
-            // Resting glass track background (separate sibling so floating capsule can pop past bounds!)
+            // Resting glass track background (separate sibling so floating capsule can pop past BOTH top & bottom edges!)
             Box(
                 modifier = Modifier
                     .fillMaxSize()
                     .shadow(
-                        elevation = 18.dp,
+                        elevation = 16.dp,
                         shape = RoundedCornerShape(34.dp),
-                        ambientColor = Color(0x380E1B3A),
-                        spotColor = Color(0x380E1B3A)
+                        ambientColor = Color(0x300E1B3A),
+                        spotColor = Color(0x300E1B3A)
                     )
                     .clip(RoundedCornerShape(34.dp))
                     .background(tokens.pillBarBackground)
@@ -421,29 +793,24 @@ fun FloatingGlassNavBar(
             )
 
             val restOffsetPx = selectedIndex * tabWidthPx
-            val animatedRestOffsetPx by animateFloatAsState(
-                targetValue = restOffsetPx,
-                animationSpec = spring(
-                    dampingRatio = 0.76f,
-                    stiffness = Spring.StiffnessMediumLow
-                ),
-                label = "capsule_rest_offset"
-            )
-            val animatedDragOffsetPx by animateFloatAsState(
-                targetValue = dragOffsetPx,
-                animationSpec = spring(
-                    dampingRatio = 0.85f,
-                    stiffness = 900f
-                ),
-                label = "capsule_drag_offset"
-            )
-            val currentOffsetPx = when {
+            val targetOffsetPx = when {
                 !enableSlidingCapsule -> restOffsetPx
-                isFloating -> animatedDragOffsetPx
-                else -> animatedRestOffsetPx
+                isFloating -> dragOffsetPx
+                else -> restOffsetPx
             }
+            val animatedOffsetPx by animateFloatAsState(
+                targetValue = targetOffsetPx,
+                animationSpec = if (isDragging) {
+                    spring(dampingRatio = 0.92f, stiffness = 1200f)
+                } else {
+                    // Single continuous butter-smooth spring glide on regular taps (no switching stutter!)
+                    spring(dampingRatio = 0.84f, stiffness = Spring.StiffnessMediumLow)
+                },
+                label = "capsule_offset"
+            )
+            val currentOffsetPx = if (enableSlidingCapsule) animatedOffsetPx else restOffsetPx
 
-            // Interactive layer (no clipping so inflated Liquid Glass lens floats freely above the pill bar!)
+            // Interactive layer (no clipping so inflated symmetrical Liquid Glass lens floats freely past top & bottom!)
             Box(
                 modifier = Modifier
                     .fillMaxSize()
@@ -456,14 +823,21 @@ fun FloatingGlassNavBar(
                             val downIndex = (downX / tabWidthPx).toInt().coerceIn(0, tabs.lastIndex)
                             var movedBeyondSlop = false
                             var activeHover = downIndex
+                            var activatedFloat = false
 
-                            if (enableSlidingCapsule) {
-                                isFloating = true
-                                isDragging = false
-                                hoveredIndex = downIndex
-                                dragOffsetPx = (downX - tabWidthPx / 2f).coerceIn(0f, maxOffsetPx)
-                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                            }
+                            // Delay float inflation briefly (~115ms) so normal quick taps glide smoothly without stutter
+                            val holdJob = if (enableSlidingCapsule) {
+                                scope.launch {
+                                    delay(115L)
+                                    if (!activatedFloat) {
+                                        activatedFloat = true
+                                        isFloating = true
+                                        hoveredIndex = downIndex
+                                        dragOffsetPx = (downIndex * tabWidthPx).coerceIn(0f, maxOffsetPx)
+                                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                    }
+                                }
+                            } else null
 
                             try {
                                 var pointerUp = false
@@ -476,13 +850,17 @@ fun FloatingGlassNavBar(
                                         break
                                     }
                                     val moveX = change.position.x.coerceIn(0f, trackWidthPx)
-                                    if (abs(change.position.x - down.position.x) > touchSlop) {
+                                    if (!movedBeyondSlop && abs(change.position.x - down.position.x) > touchSlop) {
                                         movedBeyondSlop = true
+                                        holdJob?.cancel()
                                         if (enableSlidingCapsule) {
+                                            activatedFloat = true
+                                            isFloating = true
                                             isDragging = true
+                                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                         }
                                     }
-                                    if (enableSlidingCapsule) {
+                                    if (enableSlidingCapsule && (activatedFloat || movedBeyondSlop)) {
                                         dragOffsetPx = (moveX - tabWidthPx / 2f).coerceIn(0f, maxOffsetPx)
                                         val nextHover = (moveX / tabWidthPx).toInt().coerceIn(0, tabs.lastIndex)
                                         if (nextHover != activeHover) {
@@ -495,16 +873,18 @@ fun FloatingGlassNavBar(
                                         }
                                     }
                                 }
+                                holdJob?.cancel()
                                 val targetIndex = if (enableSlidingCapsule && movedBeyondSlop) activeHover else downIndex
                                 onSelectTab(tabs[targetIndex])
                             } finally {
+                                holdJob?.cancel()
                                 isFloating = false
                                 isDragging = false
                             }
                         }
                     }
             ) {
-                // Active / Floating Crystal-Clear Transparent Lens Capsule (zero blue, zero fog, zero blur)
+                // Active / Floating Crystal-Clear Transparent Lens Capsule (zero blue, zero fog, zero blur, symmetrical!)
                 val capsuleShape = RoundedCornerShape(30.dp)
                 val isLensActive = isFloating && enableSlidingCapsule
                 Box(
@@ -515,8 +895,8 @@ fun FloatingGlassNavBar(
                         .graphicsLayer {
                             scaleX = capsuleScaleX
                             scaleY = capsuleScaleY
-                            translationY = capsuleLiftPx
-                            // Keep shadowElevation 0f so transparent lens interior has zero murky grey shadow wash
+                            translationY = 0f
+                            // Keep shadowElevation 0f so transparent lens interior stays 100% clear
                             shadowElevation = 0f
                             shape = capsuleShape
                             clip = false

@@ -1,0 +1,91 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isValidCategory(category) {
+      return category in ['IMAGE', 'VIDEO', 'AUDIO', 'DOCUMENT', 'ARCHIVE', 'APP', 'OTHER'];
+    }
+
+    function isValidBackupItem(data) {
+      return data.keys().hasAll([
+          'userId',
+          'fileName',
+          'category',
+          'sizeBytes',
+          'localPath',
+          'mimeType',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'userId',
+          'fileName',
+          'category',
+          'sizeBytes',
+          'localPath',
+          'mimeType',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.userId is string
+        && data.userId.size() > 0 && data.userId.size() <= 128
+        && data.fileName is string
+        && data.fileName.size() >= 1 && data.fileName.size() <= 255
+        && data.category is string && isValidCategory(data.category)
+        && data.sizeBytes is int
+        && data.sizeBytes >= 0 && data.sizeBytes <= 1099511627776
+        && data.localPath is string
+        && data.localPath.size() >= 1 && data.localPath.size() <= 1024
+        && data.mimeType is string
+        && data.mimeType.size() <= 128
+        && data.createdAt is timestamp && data.createdAt <= request.time
+        && data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    match /users/{userId}/backups/{backupId} {
+      allow read: if isOwner(userId);
+
+      allow create: if isOwner(userId)
+        && isValidBackupItem(incoming())
+        && incoming().userId == request.auth.uid;
+
+      allow update: if isOwner(userId)
+        && isValidBackupItem(incoming())
+        && incoming().userId == existing().userId
+        && incoming().userId == request.auth.uid
+        && incoming().createdAt == existing().createdAt
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'fileName',
+          'category',
+          'sizeBytes',
+          'localPath',
+          'mimeType',
+          'updatedAt'
+        ]);
+
+      allow delete: if isOwner(userId);
+    }
+
+    // Default deny all other paths
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}

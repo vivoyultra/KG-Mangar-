@@ -20,9 +20,9 @@ import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.Send
 import androidx.compose.material.icons.rounded.Android
 import androidx.compose.material.icons.rounded.CloudUpload
-import androidx.compose.material.icons.rounded.CropFree
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Description
 import androidx.compose.material.icons.rounded.Folder
@@ -33,8 +33,6 @@ import androidx.compose.material.icons.rounded.MusicNote
 import androidx.compose.material.icons.rounded.SdStorage
 import androidx.compose.material.icons.rounded.Smartphone
 import androidx.compose.material.icons.rounded.Videocam
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
@@ -63,7 +61,10 @@ import com.example.R
 import com.example.data.model.FileCategory
 import com.example.data.model.FileEntry
 import com.example.data.model.StorageInfo
+import com.example.ui.components.FocusedGlassDropdownMenu
+import com.example.ui.components.FocusedGlassMenuItem
 import com.example.ui.components.GlassCard
+import com.example.ui.components.softEntrance
 import com.example.ui.theme.CatAmber
 import com.example.ui.theme.CatAndroid
 import com.example.ui.theme.CatBlue
@@ -87,6 +88,7 @@ fun HomeScreen(
     onInternalStorageClick: () -> Unit,
     onSdCardClick: () -> Unit,
     onCloudClick: () -> Unit,
+    onShareClick: () -> Unit,
     onScannerClick: () -> Unit,
     onSafeFolderClick: () -> Unit,
     onTrashClick: () -> Unit,
@@ -108,11 +110,16 @@ fun HomeScreen(
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             // Section: Kategori
-            item {
-                SectionHeading(stringResource(R.string.section_categories))
+            item(key = "home_cat_header") {
+                Box(modifier = Modifier.softEntrance(0)) {
+                    SectionHeading(stringResource(R.string.section_categories))
+                }
             }
-            item {
-                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            item(key = "home_cat_grid") {
+                Column(
+                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                    modifier = Modifier.softEntrance(1)
+                ) {
                     Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                         LiquidTileCard(
                             icon = Icons.Rounded.Image,
@@ -177,11 +184,14 @@ fun HomeScreen(
             }
 
             // Section: Gambar terbaru
-            item {
-                Spacer(Modifier.height(6.dp))
-                SectionHeading(stringResource(R.string.section_recent_images))
+            item(key = "home_recent_header") {
+                Column(modifier = Modifier.softEntrance(2)) {
+                    Spacer(Modifier.height(6.dp))
+                    SectionHeading(stringResource(R.string.section_recent_images))
+                }
             }
-            item {
+            item(key = "home_recent_list") {
+                Box(modifier = Modifier.softEntrance(2)) {
                 if (recentImages.isEmpty()) {
                     Text(
                         text = stringResource(R.string.recent_images_empty),
@@ -215,14 +225,17 @@ fun HomeScreen(
                         }
                     }
                 }
+                }
             }
 
             // Section: Penyimpanan
-            item {
-                Spacer(Modifier.height(6.dp))
-                SectionHeading(stringResource(R.string.section_storage))
+            item(key = "home_storage_header") {
+                Column(modifier = Modifier.softEntrance(3)) {
+                    Spacer(Modifier.height(6.dp))
+                    SectionHeading(stringResource(R.string.section_storage))
+                }
             }
-            item {
+            item(key = "home_storage_grid") {
                 val internalSubtitle = if (internalStorage.totalBytes > 0L) {
                     "${formatStorageGb(internalStorage.usedBytes)} / ${formatStorageGb(internalStorage.totalBytes)}"
                 } else {
@@ -233,7 +246,10 @@ fun HomeScreen(
                 } else {
                     stringResource(R.string.storage_sd_empty)
                 }
-                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                Column(
+                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                    modifier = Modifier.softEntrance(3)
+                ) {
                     Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                         LiquidTileCard(
                             icon = Icons.Rounded.Smartphone,
@@ -267,12 +283,12 @@ fun HomeScreen(
                             modifier = Modifier.weight(1f)
                         )
                         LiquidTileCard(
-                            icon = Icons.Rounded.CropFree,
+                            icon = Icons.AutoMirrored.Rounded.Send,
                             iconTint = CatPink,
                             title = stringResource(R.string.storage_scanner),
                             subtitle = stringResource(R.string.storage_scanner_sub),
-                            testTag = "storage_scanner_card",
-                            onClick = onScannerClick,
+                            testTag = "storage_share_card",
+                            onClick = onShareClick,
                             modifier = Modifier.weight(1f)
                         )
                     }
@@ -299,27 +315,41 @@ fun HomeScreen(
                                 tint = tokens.textSecondary
                             )
                         }
-                        DropdownMenu(
+                        FocusedGlassDropdownMenu(
                             expanded = showOtherMenu,
-                            onDismissRequest = { showOtherMenu = false }
+                            onDismissRequest = { showOtherMenu = false },
+                            offsetY = 48.dp,
+                            minWidth = 204.dp,
+                            modifier = Modifier.testTag("other_more_menu")
                         ) {
-                            DropdownMenuItem(
-                                text = { Text("Pilih Folder SAF") },
+                            FocusedGlassMenuItem(
+                                label = "Pilih Folder SAF",
+                                testTag = "other_menu_saf",
                                 onClick = {
                                     showOtherMenu = false
                                     onOpenSafPicker()
                                 }
                             )
-                            DropdownMenuItem(
-                                text = { Text("Server Wi-Fi Lokal") },
+                            FocusedGlassMenuItem(
+                                label = "Pemindai Penyimpanan",
+                                testTag = "other_menu_scanner",
+                                onClick = {
+                                    showOtherMenu = false
+                                    onScannerClick()
+                                }
+                            )
+                            FocusedGlassMenuItem(
+                                label = "Server Wi-Fi Lokal",
+                                testTag = "other_menu_server",
                                 onClick = {
                                     showOtherMenu = false
                                     onOpenServerSheet()
                                 }
                             )
                             if (trashCount > 0) {
-                                DropdownMenuItem(
-                                    text = { Text("Kosongkan Sampah ($trashCount)") },
+                                FocusedGlassMenuItem(
+                                    label = "Kosongkan Sampah ($trashCount)",
+                                    testTag = "other_menu_empty_trash",
                                     onClick = {
                                         showOtherMenu = false
                                         onEmptyTrash()
@@ -330,8 +360,11 @@ fun HomeScreen(
                     }
                 }
             }
-            item {
-                Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            item(key = "home_other_grid") {
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    modifier = Modifier.softEntrance(4)
+                ) {
                     LiquidTileCard(
                         icon = Icons.Rounded.Folder,
                         iconTint = CatAmber,

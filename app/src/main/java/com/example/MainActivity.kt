@@ -13,7 +13,15 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.animation.Crossfade
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
+import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
@@ -36,10 +44,13 @@ import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
+import com.example.data.model.AppThemeMode
 import com.example.data.model.NavTab
 import com.example.data.model.OverlayScreen
 import com.example.data.model.PendingClipboardMode
 import com.example.ui.components.FloatingGlassNavBar
+import com.example.ui.components.FloatingMusicPlayerBar
+import com.example.ui.components.FullMusicPlayerDialog
 import com.example.ui.components.KgTopBar
 import com.example.ui.components.LiquidGlassBackground
 import com.example.ui.screens.AboutScreen
@@ -52,6 +63,7 @@ import com.example.ui.screens.SafeFolderScreen
 import com.example.ui.screens.ScannerScreen
 import com.example.ui.screens.SearchScreen
 import com.example.ui.screens.SettingsScreen
+import com.example.ui.screens.ShareScreen
 import com.example.ui.screens.TrashScreen
 import com.example.ui.screens.WifiServerBottomSheet
 import com.example.ui.state.KgManagerViewModel
@@ -82,6 +94,7 @@ private fun KgManagerRoot(
     val cloudServices by vm.cloudServices.collectAsStateWithLifecycle()
     val explorerState by vm.explorer.collectAsStateWithLifecycle()
     val categoryFiles by vm.categoryFiles.collectAsStateWithLifecycle()
+    val categorySortMode by vm.categorySortMode.collectAsStateWithLifecycle()
     val isCategoryLoading by vm.isCategoryLoading.collectAsStateWithLifecycle()
     val scannerResult by vm.scannerResult.collectAsStateWithLifecycle()
     val searchQuery by vm.searchQuery.collectAsStateWithLifecycle()
@@ -92,14 +105,26 @@ private fun KgManagerRoot(
     val isVaultUnlocked by vm.isVaultUnlocked.collectAsStateWithLifecycle()
     val serverStatus by vm.serverStatus.collectAsStateWithLifecycle()
     val showServerSheet by vm.showServerSheet.collectAsStateWithLifecycle()
+    val musicState by vm.musicState.collectAsStateWithLifecycle()
+    val showFullMusicPlayer by vm.showFullMusicPlayer.collectAsStateWithLifecycle()
+    val authUser by vm.authUser.collectAsStateWithLifecycle()
+    val backupState by vm.backupState.collectAsStateWithLifecycle()
+    val isAuthLoading by vm.isAuthLoading.collectAsStateWithLifecycle()
 
     val snackbarHostState = remember { SnackbarHostState() }
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
 
+    val systemDark = isSystemInDarkTheme()
+    val effectiveDarkMode = when (prefs.themeMode) {
+        AppThemeMode.SYSTEM -> systemDark
+        AppThemeMode.LIGHT -> false
+        AppThemeMode.DARK -> true
+    }
+
     // Sync system bar icon contrast with Light / Dark Liquid Glass mode
     SideEffect {
-        val barStyle = if (prefs.isDarkMode) {
+        val barStyle = if (effectiveDarkMode) {
             SystemBarStyle.dark(android.graphics.Color.TRANSPARENT)
         } else {
             SystemBarStyle.light(android.graphics.Color.TRANSPARENT, android.graphics.Color.TRANSPARENT)
@@ -170,7 +195,7 @@ private fun KgManagerRoot(
     }
 
     KgManagerTheme(
-        darkTheme = prefs.isDarkMode,
+        darkTheme = effectiveDarkMode,
         enableGlassBlur = prefs.enableGlassBlur,
         fontStyle = prefs.fontStyle
     ) {
@@ -181,27 +206,54 @@ private fun KgManagerRoot(
                     .statusBarsPadding()
             ) {
                 KgTopBar(
-                    isDarkMode = prefs.isDarkMode,
-                    onToggleDarkMode = vm::toggleDarkMode,
+                    themeMode = prefs.themeMode,
+                    onSelectThemeMode = vm::setThemeMode,
                     showSearchButton = activeOverlay == null && currentTab == NavTab.HOME,
                     onSearchClick = { vm.pushOverlay(OverlayScreen.Search) }
                 )
 
                 Box(modifier = Modifier.weight(1f)) {
                     if (activeOverlay != null) {
-                        Crossfade(targetState = activeOverlay, label = "overlay_transition") { screen ->
+                        AnimatedContent(
+                            targetState = activeOverlay,
+                            transitionSpec = {
+                                (fadeIn(tween(220, delayMillis = 50, easing = FastOutSlowInEasing)) +
+                                    slideInVertically(tween(220, delayMillis = 50, easing = FastOutSlowInEasing)) { it / 28 }) togetherWith
+                                    fadeOut(tween(110, easing = FastOutSlowInEasing))
+                            },
+                            label = "overlay_transition"
+                        ) { screen ->
                             when (screen) {
                                 is OverlayScreen.CategoryBrowser -> CategoryBrowserScreen(
                                     category = screen.category,
                                     files = categoryFiles,
+                                    sortMode = categorySortMode,
                                     isLoading = isCategoryLoading,
                                     hasAllFilesAccess = hasAllFilesAccess,
                                     isGridMode = prefs.isGridMode,
                                     onBack = vm::popOverlay,
+                                    onChangeSortMode = vm::setCategorySortMode,
                                     onRequestAllFilesAccess = requestAllFilesAccess,
-                                    onEntryClick = { vm.pushOverlay(OverlayScreen.Preview(it)) },
+                                    onEntryClick = { entry ->
+                                        if (entry.isAudio) {
+                                            vm.playMusic(entry, categoryFiles)
+                                        } else {
+                                            vm.pushOverlay(OverlayScreen.Preview(entry))
+                                        }
+                                    },
                                     onMoveToTrash = { vm.moveToTrash(listOf(it)) },
                                     onShare = { vm.shareEntries(listOf(it)) }
+                                )
+                                OverlayScreen.Share -> ShareScreen(
+                                    storageRepo = vm.storageRepo,
+                                    serverStatus = serverStatus,
+                                    hasAllFilesAccess = hasAllFilesAccess,
+                                    onRequestAllFilesAccess = requestAllFilesAccess,
+                                    onStartSelectionShare = vm::startQrSelectionShare,
+                                    onStopServer = vm::stopTransferServer,
+                                    onOpenScanner = { vm.pushOverlay(OverlayScreen.Scanner) },
+                                    onOpenWifiBrowser = { vm.setShowServerSheet(true) },
+                                    onBack = vm::popOverlay
                                 )
                                 OverlayScreen.Scanner -> ScannerScreen(
                                     result = scannerResult,
@@ -231,6 +283,13 @@ private fun KgManagerRoot(
                                 )
                                 OverlayScreen.Cloud -> CloudScreen(
                                     services = cloudServices,
+                                    currentUser = authUser,
+                                    backupState = backupState,
+                                    isAuthLoading = isAuthLoading,
+                                    onSignInWithGoogle = { vm.signInWithGoogle(activity) },
+                                    onSignOut = vm::signOutGoogle,
+                                    onQuickBackupRecent = vm::backupRecentToCloud,
+                                    onDeleteBackup = vm::deleteCloudBackup,
                                     onBack = vm::popOverlay
                                 )
                                 OverlayScreen.Search -> SearchScreen(
@@ -244,6 +303,8 @@ private fun KgManagerRoot(
                                         if (entry.isDirectory) {
                                             vm.selectTab(NavTab.FILES)
                                             vm.openLocalDirectory(entry.path)
+                                        } else if (entry.isAudio) {
+                                            vm.playMusic(entry, searchResults)
                                         } else {
                                             vm.pushOverlay(OverlayScreen.Preview(entry))
                                         }
@@ -262,7 +323,17 @@ private fun KgManagerRoot(
                             }
                         }
                     } else {
-                        Crossfade(targetState = currentTab, label = "tab_transition") { tab ->
+                        // Clean sequential non-overlapping transition (fixes ghost overlap between Setelan & Tentang)
+                        AnimatedContent(
+                            targetState = currentTab,
+                            transitionSpec = {
+                                (fadeIn(tween(210, delayMillis = 65, easing = FastOutSlowInEasing)) +
+                                    slideInVertically(tween(210, delayMillis = 65, easing = FastOutSlowInEasing)) { it / 32 }) togetherWith
+                                    (fadeOut(tween(100, easing = FastOutSlowInEasing)) +
+                                        slideOutVertically(tween(100, easing = FastOutSlowInEasing)) { -it / 48 })
+                            },
+                            label = "tab_transition"
+                        ) { tab ->
                             when (tab) {
                                 NavTab.HOME -> HomeScreen(
                                     internalStorage = internalStorage,
@@ -287,6 +358,7 @@ private fun KgManagerRoot(
                                         }
                                     },
                                     onCloudClick = { vm.pushOverlay(OverlayScreen.Cloud) },
+                                    onShareClick = { vm.pushOverlay(OverlayScreen.Share) },
                                     onScannerClick = { vm.pushOverlay(OverlayScreen.Scanner) },
                                     onSafeFolderClick = { vm.pushOverlay(OverlayScreen.SafeFolder) },
                                     onTrashClick = { vm.pushOverlay(OverlayScreen.Trash) },
@@ -328,8 +400,10 @@ private fun KgManagerRoot(
                                 )
                                 NavTab.SETTINGS -> SettingsScreen(
                                     preferences = prefs,
+                                    effectiveDarkMode = effectiveDarkMode,
                                     hasAllFilesAccess = hasAllFilesAccess,
                                     serverStatus = serverStatus,
+                                    onSelectThemeMode = vm::setThemeMode,
                                     onToggleDarkMode = vm::setDarkMode,
                                     onToggleHidden = vm::setShowHidden,
                                     onToggleGrid = vm::setGridMode,
@@ -341,16 +415,28 @@ private fun KgManagerRoot(
                                     onOpenSafeFolder = { vm.pushOverlay(OverlayScreen.SafeFolder) }
                                 )
                                 NavTab.ABOUT -> AboutScreen(
-                                    versionName = BuildConfig.VERSION_NAME,
-                                    rootPathDisplay = vm.storageRepo.getDisplayRootPath(),
-                                    serverStatus = serverStatus,
-                                    onServerClick = { vm.setShowServerSheet(true) }
+                                    versionName = BuildConfig.VERSION_NAME
                                 )
                             }
                         }
                     }
                 }
             }
+
+            val isCurrentFavorite = musicState.currentTrack?.id?.let { it in prefs.favoriteTrackIds } == true
+            val isMusicBarVisible = musicState.isVisible && musicState.currentTrack != null
+
+            // Floating Liquid Glass Now-Playing Mini Music Player Pill (matches user reference)
+            FloatingMusicPlayerBar(
+                state = musicState,
+                isFavorite = isCurrentFavorite,
+                bottomInset = if (activeOverlay == null) 94.dp else 16.dp,
+                onBarClick = { vm.setShowFullMusicPlayer(true) },
+                onToggleFavorite = vm::toggleFavoriteCurrentTrack,
+                onTogglePlayPause = vm::toggleMusicPlayPause,
+                onNext = vm::playNextMusic,
+                modifier = Modifier.align(Alignment.BottomCenter)
+            )
 
             // Floating Liquid Glass Pill Bottom Navigation Bar
             if (activeOverlay == null) {
@@ -366,8 +452,31 @@ private fun KgManagerRoot(
                 hostState = snackbarHostState,
                 modifier = Modifier
                     .align(Alignment.BottomCenter)
-                    .padding(bottom = if (activeOverlay == null) 96.dp else 20.dp)
+                    .padding(
+                        bottom = when {
+                            activeOverlay == null && isMusicBarVisible -> 170.dp
+                            activeOverlay == null -> 96.dp
+                            isMusicBarVisible -> 90.dp
+                            else -> 20.dp
+                        }
+                    )
             )
+
+            if (showFullMusicPlayer && musicState.currentTrack != null) {
+                FullMusicPlayerDialog(
+                    state = musicState,
+                    isFavorite = isCurrentFavorite,
+                    onDismiss = { vm.setShowFullMusicPlayer(false) },
+                    onToggleFavorite = vm::toggleFavoriteCurrentTrack,
+                    onToggleShuffle = vm::toggleMusicShuffle,
+                    onToggleRepeat = vm::toggleMusicRepeatOne,
+                    onPrevious = vm::playPreviousMusic,
+                    onTogglePlayPause = vm::toggleMusicPlayPause,
+                    onNext = vm::playNextMusic,
+                    onSeek = vm::seekMusic,
+                    onStopAndClose = vm::stopAndDismissMusic
+                )
+            }
 
             if (showServerSheet) {
                 WifiServerBottomSheet(

@@ -1,5 +1,6 @@
 package com.example.ui.state
 
+import android.app.Activity
 import android.app.Application
 import android.content.Intent
 import android.net.Uri
@@ -10,8 +11,11 @@ import androidx.lifecycle.viewModelScope
 import com.example.KgManagerApp
 import com.example.data.local.SafeVaultItemEntity
 import com.example.data.local.TrashItemEntity
+import com.example.data.media.MusicPlayerState
 import com.example.data.model.AppFontStyle
 import com.example.data.model.AppPreferences
+import com.example.data.model.AppThemeMode
+import com.example.data.model.CategorySortMode
 import com.example.data.model.ClipboardState
 import com.example.data.model.CloudService
 import com.example.data.model.FileCategory
@@ -24,7 +28,11 @@ import com.example.data.model.ServerStatus
 import com.example.data.model.SortDirection
 import com.example.data.model.SortOption
 import com.example.data.model.StorageInfo
+import com.example.data.repository.BackupUiState
 import com.example.data.repository.ScannerAndArchiveHelper
+import com.example.data.server.TransferForegroundService
+import com.google.firebase.auth.FirebaseUser
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableSharedFlow
@@ -34,6 +42,8 @@ import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.flatMapLatest
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import java.io.File
@@ -57,7 +67,9 @@ class KgManagerViewModel(application: Application) : AndroidViewModel(applicatio
     private val container = (application as KgManagerApp).container
     val prefsRepo = container.preferencesRepository
     val storageRepo = container.storageRepository
+    val cloudBackupRepo = container.cloudBackupRepository
     val httpServer = container.localHttpServer
+    val musicPlayer = container.musicPlayer
 
     val preferences: StateFlow<AppPreferences> = prefsRepo.preferencesFlow.stateIn(
         scope = viewModelScope,
@@ -78,6 +90,10 @@ class KgManagerViewModel(application: Application) : AndroidViewModel(applicatio
     )
 
     val serverStatus: StateFlow<ServerStatus> = httpServer.status
+    val musicState: StateFlow<MusicPlayerState> = musicPlayer.state
+
+    private val _showFullMusicPlayer = MutableStateFlow(false)
+    val showFullMusicPlayer: StateFlow<Boolean> = _showFullMusicPlayer.asStateFlow()
 
     private val _currentTab = MutableStateFlow(NavTab.HOME)
     val currentTab: StateFlow<NavTab> = _currentTab.asStateFlow()
@@ -106,8 +122,33 @@ class KgManagerViewModel(application: Application) : AndroidViewModel(applicatio
     private val _categoryFiles = MutableStateFlow<List<FileEntry>>(emptyList())
     val categoryFiles: StateFlow<List<FileEntry>> = _categoryFiles.asStateFlow()
 
+    private val _categorySortMode = MutableStateFlow(CategorySortMode.NEWEST_FIRST)
+    val categorySortMode: StateFlow<CategorySortMode> = _categorySortMode.asStateFlow()
+
     private val _isCategoryLoading = MutableStateFlow(false)
     val isCategoryLoading: StateFlow<Boolean> = _isCategoryLoading.asStateFlow()
+
+    // Optional Google Auth & Cloud Backup Metadata (gated only inside CloudScreen)
+    val authUser: StateFlow<FirebaseUser?> = cloudBackupRepo.observeAuthUser().stateIn(
+        scope = viewModelScope,
+        started = SharingStarted.WhileSubscribed(5000),
+        initialValue = cloudBackupRepo.currentUser
+    )
+
+    private val _isAuthLoading = MutableStateFlow(false)
+    val isAuthLoading: StateFlow<Boolean> = _isAuthLoading.asStateFlow()
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    val backupState: StateFlow<BackupUiState> = authUser
+        .flatMapLatest { user ->
+            if (user == null) flowOf(BackupUiState.SignedOut)
+            else cloudBackupRepo.observeBackups(user.uid)
+        }
+        .stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.WhileSubscribed(5000),
+            initialValue = BackupUiState.SignedOut
+        )
 
     private val _scannerResult = MutableStateFlow(ScannerResult())
     val scannerResult: StateFlow<ScannerResult> = _scannerResult.asStateFlow()
@@ -187,6 +228,10 @@ class KgManagerViewModel(application: Application) : AndroidViewModel(applicatio
 
     fun setShowServerSheet(show: Boolean) {
         _showServerSheet.value = show
+    }
+
+    fun setThemeMode(mode: AppThemeMode) = viewModelScope.launch {
+        prefsRepo.setThemeMode(mode)
     }
 
     fun toggleDarkMode() = viewModelScope.launch {
@@ -291,6 +336,8 @@ class KgManagerViewModel(application: Application) : AndroidViewModel(applicatio
             } else {
                 openLocalDirectory(entry.path)
             }
+        } else if (entry.isAudio) {
+            playMusic(entry, _explorer.value.entries)
         } else {
             pushOverlay(OverlayScreen.Preview(entry))
         }
@@ -600,15 +647,21 @@ class KgManagerViewModel(application: Application) : AndroidViewModel(applicatio
         _messages.tryEmit("PIN Folder Aman direset")
     }
 
-    // Categories
+    // Categories (defaults to NEWEST_FIRST like a gallery app)
+    fun setCategorySortMode(mode: CategorySortMode) {
+        _categorySortMode.value = mode
+        refreshActiveCategoryIfAny()
+    }
+
     fun loadCategory(category: FileCategory) {
         viewModelScope.launch {
             _isCategoryLoading.value = true
+            val mode = _categorySortMode.value
             val list = storageRepo.queryCategory(
                 category = category,
                 showHidden = preferences.value.showHiddenFiles,
-                sortOption = _explorer.value.sortOption,
-                sortDirection = _explorer.value.sortDirection
+                sortOption = mode.option,
+                sortDirection = mode.direction
             )
             _categoryFiles.value = list
             _isCategoryLoading.value = false
@@ -663,10 +716,12 @@ class KgManagerViewModel(application: Application) : AndroidViewModel(applicatio
         }
     }
 
-    // Wi-Fi HTTP Server
+    // Wi-Fi HTTP Server & QR Share (backed by ForegroundService for OS resilience)
     fun toggleHttpServer() {
+        val app = getApplication<Application>()
         if (serverStatus.value.isRunning) {
             httpServer.stop()
+            TransferForegroundService.stop(app)
             _messages.tryEmit("Server Wi-Fi dihentikan")
         } else {
             val rootDir = if (!_explorer.value.isSafMode && _explorer.value.currentPath != null) {
@@ -676,7 +731,70 @@ class KgManagerViewModel(application: Application) : AndroidViewModel(applicatio
                 storageRepo.getPrimaryStorageRoot()
             }
             httpServer.start(rootDir, preferences.value.serverPort)
+            TransferForegroundService.start(
+                app,
+                "Server Wi-Fi Aktif",
+                "Berbagi folder ${rootDir.name.ifBlank { "Penyimpanan" }}"
+            )
         }
+    }
+
+    fun startQrSelectionShare(entries: List<FileEntry>) {
+        val app = getApplication<Application>()
+        httpServer.startForSelection(entries, preferences.value.serverPort)
+        TransferForegroundService.start(
+            app,
+            "Berbagi QR Aktif",
+            "Mengirim ${entries.size} file melalui Wi-Fi lokal"
+        )
+    }
+
+    fun stopTransferServer() {
+        val app = getApplication<Application>()
+        httpServer.stop()
+        TransferForegroundService.stop(app)
+    }
+
+    // Optional Google Sign-In & Firestore Backup
+    fun signInWithGoogle(activity: Activity) = viewModelScope.launch {
+        _isAuthLoading.value = true
+        cloudBackupRepo.signInWithGoogle(activity)
+            .onSuccess { user ->
+                _messages.tryEmit("Masuk sebagai ${user.displayName ?: user.email ?: "Google"}")
+            }
+            .onFailure { err ->
+                _messages.tryEmit(err.localizedMessage ?: "Gagal masuk dengan Google")
+            }
+        _isAuthLoading.value = false
+    }
+
+    fun signOutGoogle() = viewModelScope.launch {
+        cloudBackupRepo.signOut()
+            .onSuccess { _messages.tryEmit("Berhasil keluar dari akun Google") }
+    }
+
+    fun backupRecentToCloud() = viewModelScope.launch {
+        if (authUser.value == null) {
+            _messages.tryEmit("Silakan masuk dengan Google terlebih dahulu")
+            return@launch
+        }
+        val items = storageRepo.getRecentImages(5)
+        if (items.isEmpty()) {
+            _messages.tryEmit("Belum ada foto terbaru untuk dicatat")
+            return@launch
+        }
+        var okCount = 0
+        for (entry in items) {
+            if (cloudBackupRepo.recordBackup(entry, FileCategory.IMAGES).isSuccess) {
+                okCount++
+            }
+        }
+        _messages.tryEmit("$okCount metadata foto tersinkron ke akun Google")
+    }
+
+    fun deleteCloudBackup(backupId: String) = viewModelScope.launch {
+        cloudBackupRepo.deleteBackup(backupId)
+            .onSuccess { _messages.tryEmit("Catatan cadangan dihapus") }
     }
 
     fun shareEntries(entries: List<FileEntry>) {
@@ -691,8 +809,43 @@ class KgManagerViewModel(application: Application) : AndroidViewModel(applicatio
         }
     }
 
+    // Built-in Music Player controls
+    fun playMusic(entry: FileEntry, queue: List<FileEntry> = listOf(entry)) {
+        musicPlayer.playTrack(entry, queue)
+    }
+
+    fun toggleMusicPlayPause() = musicPlayer.togglePlayPause()
+
+    fun playNextMusic() = musicPlayer.playNext()
+
+    fun playPreviousMusic() = musicPlayer.playPrevious()
+
+    fun seekMusic(positionMs: Long) = musicPlayer.seekTo(positionMs)
+
+    fun toggleMusicShuffle() = musicPlayer.toggleShuffle()
+
+    fun toggleMusicRepeatOne() = musicPlayer.toggleRepeatOne()
+
+    fun setShowFullMusicPlayer(show: Boolean) {
+        _showFullMusicPlayer.value = show
+    }
+
+    fun stopAndDismissMusic() {
+        _showFullMusicPlayer.value = false
+        musicPlayer.stopAndDismiss()
+    }
+
+    fun toggleFavoriteCurrentTrack() {
+        val trackId = musicState.value.currentTrack?.id ?: return
+        viewModelScope.launch {
+            prefsRepo.toggleFavoriteTrack(trackId)
+        }
+    }
+
     override fun onCleared() {
         super.onCleared()
         httpServer.stop()
+        musicPlayer.release()
+        TransferForegroundService.stop(getApplication())
     }
 }

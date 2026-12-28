@@ -1,0 +1,63 @@
+{
+  "entities": {
+    "BackupItem": {
+      "title": "BackupItem",
+      "description": "Metadata record of a user's backed-up file (photo, video, audio, document, archive, or app) synced under their Google account.",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string",
+          "description": "Firebase Auth UID of the owning user."
+        },
+        "fileName": {
+          "type": "string",
+          "description": "Original display name of the backed-up file."
+        },
+        "category": {
+          "type": "string",
+          "description": "File category: IMAGE, VIDEO, AUDIO, DOCUMENT, ARCHIVE, APP, or OTHER."
+        },
+        "sizeBytes": {
+          "type": "integer",
+          "description": "File size in bytes."
+        },
+        "localPath": {
+          "type": "string",
+          "description": "Device-relative or absolute source path recorded during backup."
+        },
+        "mimeType": {
+          "type": "string",
+          "description": "MIME type of the file."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when the backup record was created."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when the backup record was last updated."
+        }
+      },
+      "required": [
+        "userId",
+        "fileName",
+        "category",
+        "sizeBytes",
+        "localPath",
+        "mimeType",
+        "createdAt",
+        "updatedAt"
+      ]
+    }
+  },
+  "firestore": {
+    "users/{userId}/backups/{backupId}": {
+      "schema": {
+        "$ref": "#/entities/BackupItem"
+      },
+      "description": "Per-user private catalog of backed-up file metadata."
+    }
+  }
+}

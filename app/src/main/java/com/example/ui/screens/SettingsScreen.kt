@@ -1,5 +1,8 @@
 package com.example.ui.screens
 
+import android.content.Intent
+import android.os.PowerManager
+import android.provider.Settings
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -21,7 +24,6 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.Wifi
 import androidx.compose.material.icons.rounded.WifiOff
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -44,6 +46,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.AnnotatedString
@@ -52,8 +55,12 @@ import androidx.compose.ui.unit.dp
 import com.example.R
 import com.example.data.model.AppFontStyle
 import com.example.data.model.AppPreferences
+import com.example.data.model.AppThemeMode
 import com.example.data.model.ServerStatus
+import com.example.ui.components.FocusedGlassDialog
 import com.example.ui.components.GlassCard
+import com.example.ui.components.focusedGlassSurfaceColor
+import com.example.ui.components.softEntrance
 import com.example.ui.theme.CatEmerald
 import com.example.ui.theme.CatRed
 import com.example.ui.theme.LocalGlassTokens
@@ -62,8 +69,10 @@ import com.example.ui.theme.fontFamilyFor
 @Composable
 fun SettingsScreen(
     preferences: AppPreferences,
+    effectiveDarkMode: Boolean,
     hasAllFilesAccess: Boolean,
     serverStatus: ServerStatus,
+    onSelectThemeMode: (AppThemeMode) -> Unit,
     onToggleDarkMode: (Boolean) -> Unit,
     onToggleHidden: (Boolean) -> Unit,
     onToggleGrid: (Boolean) -> Unit,
@@ -76,7 +85,16 @@ fun SettingsScreen(
     modifier: Modifier = Modifier
 ) {
     val tokens = LocalGlassTokens.current
+    val context = LocalContext.current
+    var showThemeDialog by remember { mutableStateOf(false) }
     var showFontDialog by remember { mutableStateOf(false) }
+    var showBatteryTips by remember { mutableStateOf(false) }
+    val isBatteryUnrestricted = remember {
+        runCatching {
+            val pm = context.getSystemService(PowerManager::class.java)
+            pm?.isIgnoringBatteryOptimizations(context.packageName) == true
+        }.getOrDefault(false)
+    }
 
     Box(modifier = modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
         LazyColumn(
@@ -86,25 +104,35 @@ fun SettingsScreen(
             contentPadding = PaddingValues(start = 20.dp, end = 20.dp, top = 8.dp, bottom = 112.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp)
         ) {
-            item {
+            item(key = "settings_title") {
                 Text(
                     text = stringResource(R.string.settings_title),
                     style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold),
-                    color = tokens.textPrimary
+                    color = tokens.textPrimary,
+                    modifier = Modifier.softEntrance(0)
                 )
             }
 
-            // Primary grouped Liquid Glass card matching Screenshot_20261226-201705
-            item {
+            // Primary grouped Liquid Glass card
+            item(key = "settings_primary") {
                 GlassCard(
                     shape = RoundedCornerShape(24.dp),
                     contentPadding = 0.dp,
-                    modifier = Modifier.fillMaxWidth()
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .softEntrance(1)
                 ) {
                     Column(modifier = Modifier.fillMaxWidth()) {
+                        SettingsValueRow(
+                            label = stringResource(R.string.settings_theme_mode),
+                            value = preferences.themeMode.label,
+                            testTag = "setting_theme_mode",
+                            onClick = { showThemeDialog = true }
+                        )
+                        GlassDivider()
                         SettingsSwitchRow(
                             label = stringResource(R.string.settings_dark_mode),
-                            checked = preferences.isDarkMode,
+                            checked = effectiveDarkMode,
                             testTag = "setting_dark_mode",
                             onCheckedChange = onToggleDarkMode
                         )
@@ -148,11 +176,13 @@ fun SettingsScreen(
             }
 
             // Secondary utilities group
-            item {
+            item(key = "settings_secondary") {
                 GlassCard(
                     shape = RoundedCornerShape(24.dp),
                     contentPadding = 0.dp,
-                    modifier = Modifier.fillMaxWidth()
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .softEntrance(2)
                 ) {
                     Column(modifier = Modifier.fillMaxWidth()) {
                         SettingsValueRow(
@@ -161,6 +191,14 @@ fun SettingsScreen(
                             valueColor = if (hasAllFilesAccess) CatEmerald else tokens.accent,
                             testTag = "setting_storage_access",
                             onClick = onRequestAllFilesAccess
+                        )
+                        GlassDivider()
+                        SettingsValueRow(
+                            label = stringResource(R.string.settings_background_protection),
+                            value = if (isBatteryUnrestricted) "Aktif" else "Optimalkan",
+                            valueColor = if (isBatteryUnrestricted) CatEmerald else tokens.accent,
+                            testTag = "setting_battery_protection",
+                            onClick = { showBatteryTips = true }
                         )
                         GlassDivider()
                         SettingsValueRow(
@@ -184,47 +222,124 @@ fun SettingsScreen(
         }
     }
 
+    if (showThemeDialog) {
+        FocusedGlassDialog(
+            onDismissRequest = { showThemeDialog = false },
+            title = { Text(stringResource(R.string.settings_theme_mode)) },
+            content = {
+                AppThemeMode.entries.forEach { mode ->
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(14.dp))
+                            .clickable {
+                                onSelectThemeMode(mode)
+                                showThemeDialog = false
+                            }
+                            .padding(vertical = 8.dp, horizontal = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        RadioButton(
+                            selected = preferences.themeMode == mode,
+                            onClick = {
+                                onSelectThemeMode(mode)
+                                showThemeDialog = false
+                            }
+                        )
+                        Spacer(Modifier.width(8.dp))
+                        Text(
+                            text = mode.label,
+                            style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Medium),
+                            color = tokens.textPrimary
+                        )
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { showThemeDialog = false }) { Text("Tutup") }
+            }
+        )
+    }
+
+    if (showBatteryTips) {
+        FocusedGlassDialog(
+            onDismissRequest = { showBatteryTips = false },
+            title = { Text("Perlindungan Latar Belakang") },
+            content = {
+                Text(
+                    "KG Manager otomatis menjalankan layanan aktif saat berbagi file Wi-Fi / QR agar tidak mudah ditutup sistem.",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = tokens.textPrimary
+                )
+                Spacer(Modifier.height(4.dp))
+                Text(
+                    "Tips ekstra untuk HP Xiaomi, OPPO, vivo, atau Infinix: buka aplikasi terbaru (Recents), tekan lama kartu KG Manager, lalu aktifkan Kunci Aplikasi.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = tokens.textSecondary
+                )
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        showBatteryTips = false
+                        runCatching {
+                            context.startActivity(
+                                Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS)
+                                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                            )
+                        }
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = tokens.accent)
+                ) {
+                    Text("Buka Setelan Baterai", color = Color.White)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showBatteryTips = false }) { Text("Tutup") }
+            }
+        )
+    }
+
     if (showFontDialog) {
-        AlertDialog(
+        FocusedGlassDialog(
             onDismissRequest = { showFontDialog = false },
             title = { Text(stringResource(R.string.settings_font_style)) },
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    AppFontStyle.entries.forEach { style ->
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clip(RoundedCornerShape(12.dp))
-                                .clickable {
-                                    onSelectFontStyle(style)
-                                    showFontDialog = false
-                                }
-                                .padding(vertical = 8.dp, horizontal = 4.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            RadioButton(
-                                selected = preferences.fontStyle == style,
-                                onClick = {
-                                    onSelectFontStyle(style)
-                                    showFontDialog = false
-                                }
-                            )
-                            Spacer(Modifier.width(8.dp))
-                            Column {
-                                Text(
-                                    text = style.label,
-                                    style = MaterialTheme.typography.titleSmall.copy(
-                                        fontFamily = fontFamilyFor(style)
-                                    )
-                                )
-                                Text(
-                                    text = style.subtitle,
-                                    style = MaterialTheme.typography.bodySmall.copy(
-                                        fontFamily = fontFamilyFor(style)
-                                    ),
-                                    color = LocalGlassTokens.current.textSecondary
-                                )
+            content = {
+                AppFontStyle.entries.forEach { style ->
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(12.dp))
+                            .clickable {
+                                onSelectFontStyle(style)
+                                showFontDialog = false
                             }
+                            .padding(vertical = 8.dp, horizontal = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        RadioButton(
+                            selected = preferences.fontStyle == style,
+                            onClick = {
+                                onSelectFontStyle(style)
+                                showFontDialog = false
+                            }
+                        )
+                        Spacer(Modifier.width(8.dp))
+                        Column {
+                            Text(
+                                text = style.label,
+                                style = MaterialTheme.typography.titleSmall.copy(
+                                    fontFamily = fontFamilyFor(style)
+                                ),
+                                color = tokens.textPrimary
+                            )
+                            Text(
+                                text = style.subtitle,
+                                style = MaterialTheme.typography.bodySmall.copy(
+                                    fontFamily = fontFamilyFor(style)
+                                ),
+                                color = tokens.textSecondary
+                            )
                         }
                     }
                 }
@@ -323,7 +438,13 @@ fun WifiServerBottomSheet(
     val tokens = LocalGlassTokens.current
     val clipboard = LocalClipboardManager.current
 
-    ModalBottomSheet(onDismissRequest = onDismiss) {
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        scrimColor = Color.Transparent,
+        containerColor = focusedGlassSurfaceColor(tokens.isDark),
+        tonalElevation = 0.dp,
+        shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp)
+    ) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()

@@ -46,7 +46,6 @@ import androidx.compose.material.icons.rounded.Unarchive
 import androidx.compose.material.icons.rounded.Visibility
 import androidx.compose.material.icons.rounded.VisibilityOff
 import androidx.compose.material.icons.rounded.Wifi
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
@@ -84,8 +83,10 @@ import com.example.data.model.SortDirection
 import com.example.data.model.SortOption
 import com.example.ui.components.FileGridCard
 import com.example.ui.components.FileRowCard
+import com.example.ui.components.FocusedGlassDialog
 import com.example.ui.components.GlassBackHeader
 import com.example.ui.components.GlassCard
+import com.example.ui.components.focusedGlassSurfaceColor
 import com.example.ui.state.ExplorerUiState
 import com.example.ui.theme.CatAmber
 import com.example.ui.theme.CatEmerald
@@ -490,17 +491,15 @@ fun ExplorerScreen(
 
     // Info dialog
     infoTarget?.let { item ->
-        AlertDialog(
+        FocusedGlassDialog(
             onDismissRequest = { infoTarget = null },
             title = { Text("Detail File") },
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    InfoLine("Nama", item.name)
-                    InfoLine("Ukuran", if (item.isDirectory) "${item.childCount} item" else formatFileSize(item.sizeBytes))
-                    InfoLine("Tipe", item.mimeType)
-                    InfoLine("Diubah", formatTimestamp(item.lastModified))
-                    InfoLine("Lokasi", item.path)
-                }
+            content = {
+                InfoLine("Nama", item.name)
+                InfoLine("Ukuran", if (item.isDirectory) "${item.childCount} item" else formatFileSize(item.sizeBytes))
+                InfoLine("Tipe", item.mimeType)
+                InfoLine("Diubah", formatTimestamp(item.lastModified))
+                InfoLine("Lokasi", item.path)
             },
             confirmButton = {
                 TextButton(onClick = { infoTarget = null }) { Text("Tutup") }
@@ -510,7 +509,14 @@ fun ExplorerScreen(
 
     // File action bottom sheet
     actionTarget?.let { entry ->
-        ModalBottomSheet(onDismissRequest = { actionTarget = null }) {
+        val sheetTokens = LocalGlassTokens.current
+        ModalBottomSheet(
+            onDismissRequest = { actionTarget = null },
+            scrimColor = Color.Transparent,
+            containerColor = com.example.ui.components.focusedGlassSurfaceColor(sheetTokens.isDark),
+            tonalElevation = 0.dp,
+            shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp)
+        ) {
             Column(modifier = Modifier.fillMaxWidth().padding(bottom = 24.dp)) {
                 Text(
                     text = entry.name,
@@ -648,36 +654,35 @@ private fun SortDialog(
     var option by remember { mutableStateOf(currentOption) }
     var direction by remember { mutableStateOf(currentDirection) }
 
-    AlertDialog(
+    com.example.ui.components.FocusedGlassDialog(
         onDismissRequest = onDismiss,
         title = { Text("Urutkan Berdasarkan") },
-        text = {
-            Column {
-                SortOption.entries.forEach { item ->
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clickable { option = item }
-                            .padding(vertical = 4.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        RadioButton(selected = option == item, onClick = { option = item })
-                        Text(item.label, style = MaterialTheme.typography.bodyLarge)
-                    }
+        content = {
+            SortOption.entries.forEach { item ->
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(12.dp))
+                        .clickable { option = item }
+                        .padding(vertical = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    RadioButton(selected = option == item, onClick = { option = item })
+                    Text(item.label, style = MaterialTheme.typography.bodyLarge, color = LocalGlassTokens.current.textPrimary)
                 }
-                Spacer(Modifier.height(8.dp))
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    SortDirection.entries.forEach { dir ->
-                        val label = if (dir == SortDirection.ASC) "Naik (A-Z)" else "Turun (Z-A)"
-                        OutlinedButton(
-                            onClick = { direction = dir },
-                            colors = if (direction == dir) ButtonDefaults.outlinedButtonColors(
-                                containerColor = LocalGlassTokens.current.accent.copy(alpha = 0.14f)
-                            ) else ButtonDefaults.outlinedButtonColors(),
-                            modifier = Modifier.weight(1f)
-                        ) {
-                            Text(label, style = MaterialTheme.typography.labelMedium, maxLines = 1)
-                        }
+            }
+            Spacer(Modifier.height(8.dp))
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                SortDirection.entries.forEach { dir ->
+                    val label = if (dir == SortDirection.ASC) "Naik (A-Z)" else "Turun (Z-A)"
+                    OutlinedButton(
+                        onClick = { direction = dir },
+                        colors = if (direction == dir) ButtonDefaults.outlinedButtonColors(
+                            containerColor = LocalGlassTokens.current.accent.copy(alpha = 0.14f)
+                        ) else ButtonDefaults.outlinedButtonColors(),
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Text(label, style = MaterialTheme.typography.labelMedium, maxLines = 1)
                     }
                 }
             }
@@ -701,10 +706,10 @@ fun TextInputDialog(
     onConfirm: (String) -> Unit
 ) {
     var text by remember { mutableStateOf(initialValue) }
-    AlertDialog(
+    com.example.ui.components.FocusedGlassDialog(
         onDismissRequest = onDismiss,
         title = { Text(title) },
-        text = {
+        content = {
             OutlinedTextField(
                 value = text,
                 onValueChange = { text = it },

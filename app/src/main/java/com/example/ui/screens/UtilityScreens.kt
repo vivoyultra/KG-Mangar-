@@ -3,8 +3,18 @@ package com.example.ui.screens
 import android.content.Intent
 import android.net.Uri
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectTransformGestures
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -20,17 +30,24 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.Sort
+import androidx.compose.material.icons.rounded.AccountCircle
+import androidx.compose.material.icons.rounded.Backup
+import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Cloud
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Lock
+import androidx.compose.material.icons.rounded.Logout
 import androidx.compose.material.icons.rounded.OpenInNew
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Share
@@ -43,8 +60,10 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -52,6 +71,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
@@ -65,33 +86,45 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
 import coil.request.ImageRequest
+import com.example.data.model.CategorySortMode
 import com.example.data.model.CloudService
 import com.example.data.model.FileCategory
 import com.example.data.model.FileEntry
+import com.example.data.repository.BackupUiState
+import com.example.data.repository.CloudBackupItem
+import com.example.data.repository.findActivity
 import com.example.ui.components.FileGridCard
 import com.example.ui.components.FileRowCard
 import com.example.ui.components.GlassBackHeader
 import com.example.ui.components.GlassCard
 import com.example.ui.components.fileVisualFor
+import com.example.ui.components.focusedGlassBorderBrush
+import com.example.ui.components.focusedGlassShadowColor
+import com.example.ui.components.focusedGlassSurfaceColor
+import com.example.ui.components.softEntrance
 import com.example.ui.theme.CatAmber
 import com.example.ui.theme.CatBlue
 import com.example.ui.theme.CatEmerald
 import com.example.ui.theme.CatPurple
 import com.example.ui.theme.CatRed
 import com.example.ui.theme.LocalGlassTokens
+import com.example.util.formatDateGroupHeader
 import com.example.util.formatFileSize
 import com.example.util.formatTimestamp
 import com.example.util.isTextLikeFile
+import com.google.firebase.auth.FirebaseUser
 import java.io.File
 
 @Composable
 fun CategoryBrowserScreen(
     category: FileCategory,
     files: List<FileEntry>,
+    sortMode: CategorySortMode,
     isLoading: Boolean,
     hasAllFilesAccess: Boolean,
     isGridMode: Boolean,
     onBack: () -> Unit,
+    onChangeSortMode: (CategorySortMode) -> Unit,
     onRequestAllFilesAccess: () -> Unit,
     onEntryClick: (FileEntry) -> Unit,
     onMoveToTrash: (FileEntry) -> Unit,
@@ -100,10 +133,58 @@ fun CategoryBrowserScreen(
 ) {
     BackHandler(onBack = onBack)
     val tokens = LocalGlassTokens.current
+    var showSortPopup by remember { mutableStateOf(false) }
+
+    // Group files by date header ("Hari ini", "Kemarin", "26 Des") when sorted by date
+    val showDateGroups = sortMode == CategorySortMode.NEWEST_FIRST || sortMode == CategorySortMode.OLDEST_FIRST
+    val groupedFiles = remember(files, showDateGroups) {
+        if (showDateGroups) {
+            files.groupBy { formatDateGroupHeader(it.lastModified) }
+        } else {
+            mapOf("" to files)
+        }
+    }
 
     Box(modifier = modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
         Column(modifier = Modifier.fillMaxSize().widthIn(max = 680.dp)) {
-            GlassBackHeader(title = category.title, onBack = onBack)
+            GlassBackHeader(
+                title = category.title,
+                onBack = onBack,
+                trailing = {
+                    Row(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(18.dp))
+                            .background(tokens.cardSurface)
+                            .border(1.dp, tokens.cardBorderTop, RoundedCornerShape(18.dp))
+                            .clickable { showSortPopup = true }
+                            .padding(horizontal = 12.dp, vertical = 8.dp)
+                            .testTag("category_sort_button"),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(5.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Rounded.Sort,
+                            contentDescription = "Urutkan menurut",
+                            tint = tokens.textPrimary,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Text(
+                            text = "Urutkan",
+                            style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                            color = tokens.textPrimary
+                        )
+                    }
+                }
+            )
+
+            // Active sort indicator chip
+            Text(
+                text = "Diurutkan: ${sortMode.label}",
+                style = MaterialTheme.typography.bodySmall,
+                color = tokens.textSecondary,
+                modifier = Modifier.padding(horizontal = 22.dp, vertical = 2.dp)
+            )
+
             if (!hasAllFilesAccess) {
                 Column(
                     modifier = Modifier.fillMaxSize().padding(32.dp),
@@ -140,35 +221,167 @@ fun CategoryBrowserScreen(
             } else if (isGridMode || category == FileCategory.IMAGES) {
                 LazyVerticalGrid(
                     columns = GridCells.Adaptive(minSize = 148.dp),
-                    contentPadding = PaddingValues(start = 20.dp, end = 20.dp, top = 12.dp, bottom = 36.dp),
+                    contentPadding = PaddingValues(start = 20.dp, end = 20.dp, top = 8.dp, bottom = 104.dp),
                     horizontalArrangement = Arrangement.spacedBy(10.dp),
                     verticalArrangement = Arrangement.spacedBy(10.dp),
                     modifier = Modifier.fillMaxSize()
                 ) {
-                    items(files, key = { it.id }) { entry ->
-                        FileGridCard(
-                            entry = entry,
-                            isSelected = false,
-                            onClick = { onEntryClick(entry) },
-                            onMoreClick = { onShare(entry) }
-                        )
+                    groupedFiles.forEach { (header, groupItems) ->
+                        if (header.isNotEmpty()) {
+                            item(
+                                key = "grid_hdr_$header",
+                                contentType = "date_header",
+                                span = { GridItemSpan(maxLineSpan) }
+                            ) {
+                                Text(
+                                    text = header,
+                                    style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                                    color = tokens.textPrimary,
+                                    modifier = Modifier.padding(top = 10.dp, bottom = 2.dp)
+                                )
+                            }
+                        }
+                        items(
+                            items = groupItems,
+                            key = { it.id },
+                            contentType = { "file_grid" }
+                        ) { entry ->
+                            FileGridCard(
+                                entry = entry,
+                                isSelected = false,
+                                onClick = { onEntryClick(entry) },
+                                onMoreClick = { onShare(entry) }
+                            )
+                        }
                     }
                 }
             } else {
                 LazyColumn(
-                    contentPadding = PaddingValues(start = 20.dp, end = 20.dp, top = 12.dp, bottom = 36.dp),
+                    contentPadding = PaddingValues(start = 20.dp, end = 20.dp, top = 8.dp, bottom = 104.dp),
                     verticalArrangement = Arrangement.spacedBy(10.dp),
                     modifier = Modifier.fillMaxSize()
                 ) {
-                    items(files, key = { it.id }) { entry ->
-                        FileRowCard(
-                            entry = entry,
-                            isSelected = false,
-                            isSelectionMode = false,
-                            onClick = { onEntryClick(entry) },
-                            onLongClick = {},
-                            onMoreClick = { onMoveToTrash(entry) }
+                    groupedFiles.forEach { (header, groupItems) ->
+                        if (header.isNotEmpty()) {
+                            item(key = "list_hdr_$header", contentType = "date_header") {
+                                Text(
+                                    text = header,
+                                    style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                                    color = tokens.textPrimary,
+                                    modifier = Modifier.padding(top = 10.dp, bottom = 2.dp)
+                                )
+                            }
+                        }
+                        items(
+                            items = groupItems,
+                            key = { it.id },
+                            contentType = { "file_row" }
+                        ) { entry ->
+                            FileRowCard(
+                                entry = entry,
+                                isSelected = false,
+                                isSelectionMode = false,
+                                onClick = { onEntryClick(entry) },
+                                onLongClick = {},
+                                onMoreClick = { onMoveToTrash(entry) }
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
+        // Liquid Glass Sort Popup Overlay
+        AnimatedVisibility(
+            visible = showSortPopup,
+            enter = fadeIn(tween(170, easing = FastOutSlowInEasing)),
+            exit = fadeOut(tween(140, easing = FastOutSlowInEasing)),
+            modifier = Modifier.fillMaxSize()
+        ) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(Color.Transparent)
+                    .clickable(
+                        interactionSource = remember { MutableInteractionSource() },
+                        indication = null,
+                        onClick = { showSortPopup = false }
+                    ),
+                contentAlignment = Alignment.Center
+            ) {
+                Box(
+                    modifier = Modifier
+                        .padding(horizontal = 28.dp)
+                        .widthIn(max = 360.dp)
+                        .fillMaxWidth()
+                        .animateEnterExit(
+                            enter = scaleIn(initialScale = 0.92f, animationSpec = tween(200, easing = FastOutSlowInEasing)),
+                            exit = scaleOut(targetScale = 0.94f, animationSpec = tween(150, easing = FastOutSlowInEasing))
                         )
+                        .shadow(
+                            elevation = 24.dp,
+                            shape = RoundedCornerShape(28.dp),
+                            ambientColor = focusedGlassShadowColor(tokens.isDark),
+                            spotColor = focusedGlassShadowColor(tokens.isDark)
+                        )
+                        .clip(RoundedCornerShape(28.dp))
+                        .background(focusedGlassSurfaceColor(tokens.isDark))
+                        .border(
+                            width = 1.2.dp,
+                            brush = focusedGlassBorderBrush(tokens.isDark),
+                            shape = RoundedCornerShape(28.dp)
+                        )
+                        .clickable(
+                            interactionSource = remember { MutableInteractionSource() },
+                            indication = null,
+                            onClick = {}
+                        )
+                        .padding(20.dp)
+                        .testTag("liquid_glass_sort_popup")
+                ) {
+                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        Text(
+                            text = "Urutkan menurut",
+                            style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                            color = tokens.textPrimary,
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp)
+                        )
+                        CategorySortMode.entries.forEach { mode ->
+                            val selected = mode == sortMode
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(16.dp))
+                                    .background(
+                                        if (selected) tokens.accent.copy(alpha = if (tokens.isDark) 0.24f else 0.14f)
+                                        else Color.Transparent
+                                    )
+                                    .clickable {
+                                        onChangeSortMode(mode)
+                                        showSortPopup = false
+                                    }
+                                    .padding(horizontal = 14.dp, vertical = 13.dp)
+                                    .testTag("sort_option_${mode.name.lowercase()}"),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Text(
+                                    text = mode.label,
+                                    style = MaterialTheme.typography.bodyLarge.copy(
+                                        fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium
+                                    ),
+                                    color = if (selected) tokens.accent else tokens.textPrimary
+                                )
+                                if (selected) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Check,
+                                        contentDescription = "Aktif",
+                                        tint = tokens.accent,
+                                        modifier = Modifier.size(20.dp)
+                                    )
+                                }
+                            }
+                        }
                     }
                 }
             }
@@ -179,6 +392,13 @@ fun CategoryBrowserScreen(
 @Composable
 fun CloudScreen(
     services: List<CloudService>,
+    currentUser: FirebaseUser?,
+    backupState: BackupUiState,
+    isAuthLoading: Boolean,
+    onSignInWithGoogle: () -> Unit,
+    onSignOut: () -> Unit,
+    onQuickBackupRecent: () -> Unit,
+    onDeleteBackup: (String) -> Unit,
     onBack: () -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -191,17 +411,190 @@ fun CloudScreen(
         Column(modifier = Modifier.fillMaxSize().widthIn(max = 640.dp)) {
             GlassBackHeader(title = "Penyimpanan Cloud", onBack = onBack)
             LazyColumn(
-                contentPadding = PaddingValues(horizontal = 20.dp, vertical = 14.dp),
+                contentPadding = PaddingValues(horizontal = 20.dp, vertical = 12.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
-                item {
+                // Optional Google Account & Backup section (NOT forced at launch!)
+                item(key = "google_backup_card") {
+                    GlassCard(
+                        shape = RoundedCornerShape(24.dp),
+                        contentPadding = 18.dp,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .softEntrance(0)
+                    ) {
+                        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(12.dp)
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(46.dp)
+                                        .clip(CircleShape)
+                                        .background(CatBlue.copy(alpha = if (tokens.isDark) 0.24f else 0.14f)),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.AccountCircle,
+                                        contentDescription = "Akun Google",
+                                        tint = CatBlue,
+                                        modifier = Modifier.size(28.dp)
+                                    )
+                                }
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = if (currentUser != null) {
+                                            currentUser.displayName?.ifBlank { "Akun Google" } ?: "Akun Google"
+                                        } else {
+                                            "Cadangan Akun Google"
+                                        },
+                                        style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                                        color = tokens.textPrimary
+                                    )
+                                    Text(
+                                        text = currentUser?.email ?: "Opsional · Tidak wajib login",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = if (currentUser != null) CatEmerald else tokens.textSecondary
+                                    )
+                                }
+                                if (currentUser != null) {
+                                    TextButton(
+                                        onClick = onSignOut,
+                                        modifier = Modifier.testTag("google_sign_out_button")
+                                    ) {
+                                        Icon(Icons.Rounded.Logout, contentDescription = "Keluar", modifier = Modifier.size(16.dp))
+                                        Spacer(Modifier.width(4.dp))
+                                        Text("Keluar")
+                                    }
+                                }
+                            }
+
+                            Text(
+                                text = "Login Google bersifat opsional. Tanpa login, seluruh fitur pengelola file tetap berfungsi penuh. Masuk hanya jika kamu ingin menyimpan dan menyinkronkan daftar cadangan foto, video, audio, dan file antar perangkat.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = tokens.textSecondary
+                            )
+
+                            if (currentUser == null) {
+                                Button(
+                                    onClick = {
+                                        if (context.findActivity() != null) onSignInWithGoogle()
+                                    },
+                                    enabled = !isAuthLoading,
+                                    shape = RoundedCornerShape(16.dp),
+                                    colors = ButtonDefaults.buttonColors(containerColor = tokens.accent),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .height(48.dp)
+                                        .testTag("google_sign_in_button")
+                                ) {
+                                    if (isAuthLoading) {
+                                        CircularProgressIndicator(color = Color.White, strokeWidth = 2.dp, modifier = Modifier.size(18.dp))
+                                    } else {
+                                        Text("Masuk dengan Google (Opsional)", color = Color.White)
+                                    }
+                                }
+                            } else {
+                                key(currentUser.uid) {
+                                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                        OutlinedButton(
+                                            onClick = onQuickBackupRecent,
+                                            shape = RoundedCornerShape(14.dp),
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .height(48.dp)
+                                                .testTag("cloud_backup_recent_button")
+                                        ) {
+                                            Icon(Icons.Rounded.Backup, contentDescription = null, modifier = Modifier.size(18.dp))
+                                            Spacer(Modifier.width(6.dp))
+                                            Text("Catat Cadangan Foto & File Terbaru", color = tokens.textPrimary)
+                                        }
+                                        Text(
+                                            text = "Catatan: Layanan ini menyinkronkan katalog metadata cadangan ke akun Google kamu. Untuk menyimpan salinan file mentah berukuran besar (blob), gunakan pintasan Google Drive di bawah atau aktifkan Firebase Storage di konsol Firebase.",
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = tokens.textSecondary
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+
+                // Synced backup list when signed in
+                if (currentUser != null) {
+                    when (backupState) {
+                        BackupUiState.Loading -> {
+                            item(key = "backup_loading") {
+                                Box(Modifier.fillMaxWidth().padding(16.dp), contentAlignment = Alignment.Center) {
+                                    CircularProgressIndicator(color = tokens.accent, modifier = Modifier.size(26.dp))
+                                }
+                            }
+                        }
+                        is BackupUiState.Error -> {
+                            item(key = "backup_error") {
+                                Text(backupState.message, color = CatRed, style = MaterialTheme.typography.bodySmall)
+                            }
+                        }
+                        is BackupUiState.Ready -> {
+                            if (backupState.items.isNotEmpty()) {
+                                item(key = "backup_list_title") {
+                                    Text(
+                                        text = "Riwayat Cadangan (${backupState.items.size})",
+                                        style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                                        color = tokens.textPrimary,
+                                        modifier = Modifier.padding(top = 4.dp)
+                                    )
+                                }
+                                items(backupState.items, key = { it.id }) { item: CloudBackupItem ->
+                                    GlassCard(
+                                        shape = RoundedCornerShape(18.dp),
+                                        contentPadding = 12.dp,
+                                        modifier = Modifier.fillMaxWidth()
+                                    ) {
+                                        Row(verticalAlignment = Alignment.CenterVertically) {
+                                            Column(modifier = Modifier.weight(1f)) {
+                                                Text(
+                                                    text = item.fileName,
+                                                    style = MaterialTheme.typography.titleSmall,
+                                                    color = tokens.textPrimary,
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis
+                                                )
+                                                Text(
+                                                    text = "${item.category} · ${formatFileSize(item.sizeBytes)}",
+                                                    style = MaterialTheme.typography.bodySmall,
+                                                    color = tokens.textSecondary
+                                                )
+                                            }
+                                            IconButton(onClick = { onDeleteBackup(item.id) }) {
+                                                Icon(
+                                                    Icons.Rounded.DeleteOutline,
+                                                    contentDescription = "Hapus catatan",
+                                                    tint = CatRed,
+                                                    modifier = Modifier.size(20.dp)
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                        BackupUiState.SignedOut -> Unit
+                    }
+                }
+
+                item(key = "cloud_apps_header") {
                     Text(
-                        text = "Buka langsung layanan penyimpanan cloud favorit Anda. Jika aplikasi belum terpasang, versi web resmi akan dibuka.",
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = tokens.textSecondary
+                        text = "Pintasan Aplikasi Cloud",
+                        style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                        color = tokens.textPrimary,
+                        modifier = Modifier.padding(top = 6.dp)
                     )
                 }
-                items(services) { service ->
+
+                items(services, key = { it.packageName }) { service ->
                     val tint = palette[services.indexOf(service) % palette.size]
                     GlassCard(
                         shape = RoundedCornerShape(22.dp),
@@ -318,7 +711,7 @@ fun SearchScreen(
                 }
                 else -> {
                     LazyColumn(
-                        contentPadding = PaddingValues(start = 20.dp, end = 20.dp, top = 6.dp, bottom = 36.dp),
+                        contentPadding = PaddingValues(start = 20.dp, end = 20.dp, top = 6.dp, bottom = 104.dp),
                         verticalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
                         items(results, key = { it.id }) { entry ->

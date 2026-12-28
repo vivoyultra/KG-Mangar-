@@ -1,5 +1,6 @@
 package com.example.data.server
 
+import com.example.data.model.FileEntry
 import com.example.data.model.ServerStatus
 import com.example.util.formatFileSize
 import com.example.util.guessMimeType
@@ -12,6 +13,8 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import org.json.JSONArray
+import org.json.JSONObject
 import java.io.BufferedReader
 import java.io.File
 import java.io.FileInputStream
@@ -30,15 +33,37 @@ class LocalHttpServer {
     private var serverSocket: ServerSocket? = null
     private var acceptJob: Job? = null
     private var sharedRoot: File = File("/")
+    @Volatile
+    private var sharedSelection: List<FileEntry> = emptyList()
+    @Volatile
+    private var isSelectionMode: Boolean = false
 
     private val _status = MutableStateFlow(ServerStatus())
     val status: StateFlow<ServerStatus> = _status.asStateFlow()
 
     fun start(rootDir: File, preferredPort: Int = 8080) {
+        isSelectionMode = false
+        sharedSelection = emptyList()
+        sharedRoot = rootDir
+        startInternal(preferredPort, rootDir.absolutePath, rootDir.name.ifBlank { "Penyimpanan" })
+    }
+
+    /**
+     * SHAREit-style QR transfer mode: exposes ONLY the selected files via
+     * `/manifest.json`, `/file/{index}`, and a clean browser download UI.
+     */
+    fun startForSelection(entries: List<FileEntry>, preferredPort: Int = 8080) {
+        val valid = entries.filter { !it.isDirectory && !it.isSaf && File(it.path).exists() }
+        isSelectionMode = true
+        sharedSelection = valid
+        sharedRoot = File("/")
+        startInternal(preferredPort, "QR_SHARE", "${valid.size} file dipilih")
+    }
+
+    private fun startInternal(preferredPort: Int, rootPath: String, rootLabel: String) {
         if (_status.value.isRunning) {
             stop()
         }
-        sharedRoot = rootDir
         scope.launch {
             var boundSocket: ServerSocket? = null
             var chosenPort = preferredPort
@@ -66,8 +91,8 @@ class LocalHttpServer {
                 isRunning = true,
                 hostIp = ip,
                 port = chosenPort,
-                rootPath = rootDir.absolutePath,
-                rootLabel = rootDir.name.ifBlank { "Penyimpanan" }
+                rootPath = rootPath,
+                rootLabel = rootLabel
             )
             acceptJob = launch {
                 while (isActive && !boundSocket.isClosed) {
@@ -87,6 +112,8 @@ class LocalHttpServer {
         serverSocket = null
         acceptJob?.cancel()
         acceptJob = null
+        isSelectionMode = false
+        sharedSelection = emptyList()
         _status.value = ServerStatus(
             isRunning = false,
             hostIp = detectLocalIp(),
@@ -105,6 +132,12 @@ class LocalHttpServer {
             }
             val rawPath = parts[1].substringBefore("?")
             val decoded = runCatching { URLDecoder.decode(rawPath, "UTF-8") }.getOrDefault("/")
+
+            if (isSelectionMode) {
+                handleSelectionRequest(client.getOutputStream(), decoded)
+                return
+            }
+
             val relative = decoded.removePrefix("/")
             val target = File(sharedRoot, relative).canonicalFile
             val rootCanonical = sharedRoot.canonicalPath
@@ -122,6 +155,86 @@ class LocalHttpServer {
                 sendFile(client.getOutputStream(), target)
             }
         }
+    }
+
+    private fun handleSelectionRequest(out: OutputStream, path: String) {
+        val list = sharedSelection
+        when {
+            path == "/manifest.json" -> {
+                val arr = JSONArray()
+                list.forEachIndexed { idx, entry ->
+                    val f = File(entry.path)
+                    arr.put(
+                        JSONObject().apply {
+                            put("index", idx)
+                            put("name", entry.name)
+                            put("size", if (f.exists()) f.length() else entry.sizeBytes)
+                            put("mime", entry.mimeType.ifBlank { guessMimeType(entry.name) })
+                            put("url", "/file/$idx")
+                        }
+                    )
+                }
+                val root = JSONObject().apply {
+                    put("app", "KG Manager")
+                    put("count", list.size)
+                    put("files", arr)
+                }
+                sendText(out, "200 OK", "application/json; charset=utf-8", root.toString())
+            }
+            path.startsWith("/file/") -> {
+                val idx = path.removePrefix("/file/").substringBefore("/").toIntOrNull()
+                val entry = idx?.let { list.getOrNull(it) }
+                val file = entry?.let { File(it.path) }
+                if (file == null || !file.exists() || !file.canRead()) {
+                    sendText(out, "404 Not Found", "text/plain", "File tidak ditemukan")
+                    return
+                }
+                sendFile(out, file, asAttachment = true)
+            }
+            else -> sendSelectionHtml(out, list)
+        }
+    }
+
+    private fun sendSelectionHtml(out: OutputStream, list: List<FileEntry>) {
+        val rows = buildString {
+            list.forEachIndexed { idx, entry ->
+                append(
+                    """<a class="item" href="/file/$idx"><span class="ico">📦</span><span class="name">${escapeHtml(entry.name)}</span><span class="meta">${formatFileSize(entry.sizeBytes)}</span></a>"""
+                )
+            }
+        }
+        val html = """
+            <!doctype html>
+            <html lang="id">
+            <head>
+              <meta charset="utf-8" />
+              <meta name="viewport" content="width=device-width,initial-scale=1" />
+              <title>KG Manager — Berbagi QR</title>
+              <style>
+                body { font-family: system-ui, -apple-system, sans-serif; margin: 0; padding: 24px; background: linear-gradient(135deg,#dbd4ff,#eef2fc,#cfe0ff); min-height: 100vh; color: #161a26; }
+                .wrap { max-width: 680px; margin: 0 auto; }
+                h1 { font-size: 24px; margin: 0 0 6px; }
+                h1 span { color: #2d6bff; }
+                .path { font-size: 13px; color: #54607a; margin-bottom: 18px; }
+                .card { background: rgba(255,255,255,0.78); border: 1px solid rgba(255,255,255,0.92); border-radius: 22px; overflow: hidden; box-shadow: 0 12px 32px rgba(45,107,255,0.08); }
+                .item { display: flex; align-items: center; gap: 12px; padding: 14px 18px; text-decoration: none; color: inherit; border-bottom: 1px solid rgba(22,26,38,0.06); }
+                .item:last-child { border-bottom: none; }
+                .item:hover { background: rgba(45,107,255,0.08); }
+                .ico { font-size: 20px; width: 28px; text-align: center; }
+                .name { flex: 1; font-weight: 600; word-break: break-word; }
+                .meta { font-size: 12px; color: #5b6680; white-space: nowrap; }
+              </style>
+            </head>
+            <body>
+              <div class="wrap">
+                <h1>KG <span>Manager</span></h1>
+                <div class="path">Berbagi Cepat QR · ${list.size} file siap diunduh</div>
+                <div class="card">${if (rows.isNotEmpty()) rows else "<div class='item'>Tidak ada file dipilih</div>"}</div>
+              </div>
+            </body>
+            </html>
+        """.trimIndent()
+        sendText(out, "200 OK", "text/html; charset=utf-8", html)
     }
 
     private fun sendHtmlListing(out: OutputStream, dir: File, currentPath: String) {
@@ -158,7 +271,7 @@ class LocalHttpServer {
                 h1 { font-size: 24px; margin: 0 0 6px; }
                 h1 span { color: #2d6bff; }
                 .path { font-size: 13px; color: #54607a; margin-bottom: 18px; word-break: break-all; }
-                .card { background: rgba(255,255,255,0.72); border: 1px solid rgba(255,255,255,0.9); border-radius: 22px; overflow: hidden; backdrop-filter: blur(16px); box-shadow: 0 12px 32px rgba(45,107,255,0.08); }
+                .card { background: rgba(255,255,255,0.72); border: 1px solid rgba(255,255,255,0.9); border-radius: 22px; overflow: hidden; box-shadow: 0 12px 32px rgba(45,107,255,0.08); }
                 .item { display: flex; align-items: center; gap: 12px; padding: 14px 18px; text-decoration: none; color: inherit; border-bottom: 1px solid rgba(22,26,38,0.06); }
                 .item:last-child { border-bottom: none; }
                 .item:hover { background: rgba(45,107,255,0.08); }
@@ -179,14 +292,15 @@ class LocalHttpServer {
         sendText(out, "200 OK", "text/html; charset=utf-8", html)
     }
 
-    private fun sendFile(out: OutputStream, file: File) {
+    private fun sendFile(out: OutputStream, file: File, asAttachment: Boolean = false) {
         val mime = guessMimeType(file.name)
         val safeName = file.name.replace("\"", "")
+        val disposition = if (asAttachment) "attachment" else "inline"
         val header = buildString {
             append("HTTP/1.1 200 OK\r\n")
             append("Content-Type: $mime\r\n")
             append("Content-Length: ${file.length()}\r\n")
-            append("Content-Disposition: inline; filename=\"$safeName\"\r\n")
+            append("Content-Disposition: $disposition; filename=\"$safeName\"\r\n")
             append("Connection: close\r\n\r\n")
         }
         out.write(header.toByteArray(Charsets.UTF_8))

@@ -28,7 +28,6 @@ import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.InsertDriveFile
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.Restore
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
@@ -53,6 +52,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.data.local.SafeVaultItemEntity
 import com.example.data.local.TrashItemEntity
+import com.example.ui.components.FocusedGlassDialog
 import com.example.ui.components.GlassBackHeader
 import com.example.ui.components.GlassCard
 import com.example.ui.theme.CatAmber
@@ -279,10 +279,10 @@ fun SafeFolderScreen(
     }
 
     if (showResetDialog) {
-        AlertDialog(
+        com.example.ui.components.FocusedGlassDialog(
             onDismissRequest = { showResetDialog = false },
             title = { Text("Reset PIN Folder Aman?") },
-            text = { Text("PIN lama akan dihapus sehingga Anda dapat membuat PIN baru saat membuka Folder Aman.") },
+            content = { Text("PIN lama akan dihapus sehingga Anda dapat membuat PIN baru saat membuka Folder Aman.") },
             confirmButton = {
                 TextButton(onClick = {
                     showResetDialog = false
@@ -384,10 +384,10 @@ fun TrashScreen(
     }
 
     if (showEmptyConfirm) {
-        AlertDialog(
+        com.example.ui.components.FocusedGlassDialog(
             onDismissRequest = { showEmptyConfirm = false },
             title = { Text("Kosongkan Sampah?") },
-            text = { Text("Semua ${trashItems.size} item akan dihapus permanen dan tidak dapat dipulihkan.") },
+            content = { Text("Semua ${trashItems.size} item akan dihapus permanen dan tidak dapat dipulihkan.") },
             confirmButton = {
                 TextButton(onClick = {
                     showEmptyConfirm = false

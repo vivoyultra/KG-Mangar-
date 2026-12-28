@@ -3,6 +3,8 @@ package com.example.data
 import android.content.Context
 import com.example.data.local.KgDatabase
 import com.example.data.local.PreferencesRepository
+import com.example.data.media.KgMusicPlayer
+import com.example.data.repository.CloudBackupRepository
 import com.example.data.repository.StorageRepository
 import com.example.data.server.LocalHttpServer
 
@@ -15,5 +17,7 @@ class AppContainer(context: Context) {
         trashDao = database.trashDao(),
         safeVaultDao = database.safeVaultDao()
     )
+    val cloudBackupRepository: CloudBackupRepository = CloudBackupRepository(appContext)
     val localHttpServer: LocalHttpServer = LocalHttpServer()
+    val musicPlayer: KgMusicPlayer = KgMusicPlayer(appContext)
 }

@@ -9,7 +9,6 @@ import android.view.TextureView
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -36,15 +35,14 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -53,20 +51,19 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.example.R
-import com.example.data.model.ServerStatus
 import com.example.ui.components.GlassCard
-import com.example.ui.theme.CatEmerald
+import com.example.ui.components.softEntrance
 import com.example.ui.theme.LocalGlassTokens
 
 @Composable
 fun AboutScreen(
     versionName: String,
-    rootPathDisplay: String,
-    serverStatus: ServerStatus,
-    onServerClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     val tokens = LocalGlassTokens.current
+
+    // Blend color for seamless bottom edge of developer banner
+    val blendBg = if (tokens.isDark) tokens.orbMid else Color.Transparent
 
     Box(modifier = modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
         LazyColumn(
@@ -76,79 +73,94 @@ fun AboutScreen(
             contentPadding = PaddingValues(start = 20.dp, end = 20.dp, top = 8.dp, bottom = 112.dp),
             verticalArrangement = Arrangement.spacedBy(18.dp)
         ) {
-            item {
+            item(key = "about_heading") {
                 Text(
                     text = stringResource(R.string.about_title),
                     style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold),
-                    color = tokens.textPrimary
+                    color = tokens.textPrimary,
+                    modifier = Modifier.softEntrance(0)
                 )
             }
 
-            // Info card matching Screenshot_20261226-201707
-            item {
+            // Simplified info card: Versi only (Root & Server removed per user request)
+            item(key = "about_version_card") {
                 GlassCard(
                     shape = RoundedCornerShape(24.dp),
                     contentPadding = 0.dp,
-                    modifier = Modifier.fillMaxWidth()
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .softEntrance(1)
                 ) {
-                    Column(modifier = Modifier.fillMaxWidth()) {
-                        AboutInfoRow(
-                            label = stringResource(R.string.about_version),
-                            value = versionName
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 20.dp, vertical = 18.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Text(
+                            text = stringResource(R.string.about_version),
+                            style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Medium),
+                            color = tokens.textSecondary
                         )
-                        GlassDivider()
-                        AboutInfoRow(
-                            label = stringResource(R.string.about_root),
-                            value = rootPathDisplay
-                        )
-                        GlassDivider()
-                        AboutInfoRow(
-                            label = stringResource(R.string.about_server),
-                            value = serverStatus.shortAddress,
-                            valueColor = if (serverStatus.isRunning) CatEmerald else tokens.textPrimary,
-                            onClick = onServerClick,
-                            testTag = "about_server_row"
+                        Text(
+                            text = if (versionName.startsWith("v", ignoreCase = true)) versionName else "v$versionName",
+                            style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                            color = tokens.textPrimary
                         )
                     }
                 }
             }
 
-            // Developer Hero Banner ("Kagoru Studio") with looping video backdrop & user avatar
-            item {
+            // Taller Developer Hero Banner ("Kagoru Studio") with frame-0 video poster & seamless dark fade
+            item(key = "about_dev_banner") {
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .height(190.dp)
-                        .shadow(14.dp, RoundedCornerShape(26.dp), ambientColor = Color(0x40000000))
-                        .clip(RoundedCornerShape(26.dp))
-                        .background(Color.Black)
+                        .height(252.dp)
+                        .softEntrance(2)
+                        .clip(RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp, bottomStart = 18.dp, bottomEnd = 18.dp))
+                        .background(if (tokens.isDark) tokens.orbMid else Color.Black)
                 ) {
-                    // Static poster fallback shown instantaneously before first video frame renders
+                    // Instant frame-0 poster extracted directly from user's video (eliminates old AI flash)
                     Image(
                         painter = painterResource(id = R.drawable.kagoru_banner),
                         contentDescription = stringResource(R.string.cd_kagoru_banner),
                         contentScale = ContentScale.Crop,
                         modifier = Modifier.fillMaxSize()
                     )
-                    // Seamless center-cropped looping muted video using TextureView (clips cleanly in RoundedCornerShape)
+                    // Seamless center-cropped looping muted video using TextureView
                     LoopingVideoBackground(
                         rawResId = R.raw.kagoru_banner_video,
                         modifier = Modifier.fillMaxSize()
                     )
-                    // Subtle dark scrim for guaranteed white text readability
+                    // Readability scrim + seamless bottom fade into KG Manager background in dark mode
                     Box(
                         modifier = Modifier
                             .fillMaxSize()
                             .background(
                                 Brush.verticalGradient(
-                                    colors = listOf(Color(0x18000000), Color(0xA6080B14))
+                                    colorStops = if (tokens.isDark) {
+                                        arrayOf(
+                                            0.0f to Color(0x14000000),
+                                            0.55f to Color(0x45000000),
+                                            0.84f to tokens.orbMid.copy(alpha = 0.78f),
+                                            1.0f to tokens.orbMid
+                                        )
+                                    } else {
+                                        arrayOf(
+                                            0.0f to Color(0x12000000),
+                                            0.62f to Color(0x40000000),
+                                            1.0f to Color(0xB8080B14)
+                                        )
+                                    }
                                 )
                             )
                     )
                     Row(
                         modifier = Modifier
                             .fillMaxSize()
-                            .padding(horizontal = 20.dp, vertical = 18.dp),
+                            .padding(horizontal = 20.dp, vertical = 20.dp),
                         verticalAlignment = Alignment.Bottom,
                         horizontalArrangement = Arrangement.SpaceBetween
                     ) {
@@ -159,24 +171,29 @@ fun AboutScreen(
                             Text(
                                 text = stringResource(R.string.about_developer_name),
                                 style = MaterialTheme.typography.headlineSmall.copy(
-                                    fontWeight = FontWeight.ExtraBold,
-                                    fontSize = 24.sp
+                                    fontFamily = FontFamily.SansSerif,
+                                    fontWeight = FontWeight.Black,
+                                    fontSize = 26.sp,
+                                    letterSpacing = (-0.4).sp
                                 ),
                                 color = Color.White
                             )
                             Spacer(Modifier.height(2.dp))
                             Text(
                                 text = stringResource(R.string.about_developer_role),
-                                style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Medium),
+                                style = MaterialTheme.typography.titleSmall.copy(
+                                    fontFamily = FontFamily.SansSerif,
+                                    fontWeight = FontWeight.Bold
+                                ),
                                 color = Color(0xFFE5ECFF)
                             )
                         }
                         Box(
                             modifier = Modifier
-                                .size(112.dp)
+                                .size(116.dp)
                                 .clip(CircleShape)
                                 .background(Color.Black)
-                                .border(2.dp, Color(0xB3FFFFFF), CircleShape)
+                                .border(1.2.dp, Color(0x99FFFFFF), CircleShape)
                         ) {
                             Image(
                                 painter = painterResource(id = R.drawable.kagoru_emblem),
@@ -185,9 +202,8 @@ fun AboutScreen(
                                 modifier = Modifier
                                     .fillMaxSize()
                                     .graphicsLayer {
-                                        // Slightly zoom so the avatar's inner glowing ring hugs the circular edge cleanly
-                                        scaleX = 1.09f
-                                        scaleY = 1.09f
+                                        scaleX = 1.03f
+                                        scaleY = 1.03f
                                     }
                             )
                         }
@@ -196,60 +212,37 @@ fun AboutScreen(
             }
 
             // Penjelasan section
-            item {
+            item(key = "about_desc_title") {
                 Text(
                     text = stringResource(R.string.about_description_title),
-                    style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold),
-                    color = tokens.textPrimary
+                    style = MaterialTheme.typography.titleLarge.copy(
+                        fontFamily = FontFamily.SansSerif,
+                        fontWeight = FontWeight.ExtraBold
+                    ),
+                    color = tokens.textPrimary,
+                    modifier = Modifier.softEntrance(3)
                 )
             }
-            item {
+            item(key = "about_desc_card") {
                 GlassCard(
                     shape = RoundedCornerShape(24.dp),
                     contentPadding = 20.dp,
-                    modifier = Modifier.fillMaxWidth()
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .softEntrance(4)
                 ) {
                     Text(
                         text = stringResource(R.string.about_description_body),
-                        style = MaterialTheme.typography.bodyLarge.copy(lineHeight = 24.sp),
+                        style = MaterialTheme.typography.bodyLarge.copy(
+                            fontFamily = FontFamily.SansSerif,
+                            fontWeight = FontWeight.SemiBold,
+                            lineHeight = 24.sp
+                        ),
                         color = tokens.textPrimary
                     )
                 }
             }
         }
-    }
-}
-
-@Composable
-private fun AboutInfoRow(
-    label: String,
-    value: String,
-    valueColor: Color? = null,
-    onClick: (() -> Unit)? = null,
-    testTag: String? = null
-) {
-    val tokens = LocalGlassTokens.current
-    val mod = Modifier
-        .fillMaxWidth()
-        .then(if (testTag != null) Modifier.testTag(testTag) else Modifier)
-        .then(if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier)
-        .padding(horizontal = 20.dp, vertical = 18.dp)
-
-    Row(
-        modifier = mod,
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.SpaceBetween
-    ) {
-        Text(
-            text = label,
-            style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Medium),
-            color = tokens.textSecondary
-        )
-        Text(
-            text = value,
-            style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
-            color = valueColor ?: tokens.textPrimary
-        )
     }
 }
 

@@ -35,6 +35,28 @@ fun formatShortDate(millis: Long): String {
     return formatter.format(Date(millis))
 }
 
+fun formatDateGroupHeader(millis: Long): String {
+    if (millis <= 0L) return "Tanggal tidak diketahui"
+    val calNow = java.util.Calendar.getInstance()
+    val calItem = java.util.Calendar.getInstance().apply { timeInMillis = millis }
+
+    val sameYear = calNow.get(java.util.Calendar.YEAR) == calItem.get(java.util.Calendar.YEAR)
+    val dayDiff = if (sameYear) {
+        calNow.get(java.util.Calendar.DAY_OF_YEAR) - calItem.get(java.util.Calendar.DAY_OF_YEAR)
+    } else {
+        Int.MAX_VALUE
+    }
+
+    return when (dayDiff) {
+        0 -> "Hari ini"
+        1 -> "Kemarin"
+        else -> {
+            val pattern = if (sameYear) "dd MMM" else "dd MMM yyyy"
+            SimpleDateFormat(pattern, Locale("id", "ID")).format(Date(millis))
+        }
+    }
+}
+
 fun guessMimeType(name: String): String {
     val ext = name.substringAfterLast('.', "").lowercase(Locale.ROOT)
     return when (ext) {
