@@ -1,4 +1,5 @@
 import com.google.gms.googleservices.GoogleServicesPlugin.MissingGoogleServicesStrategy
+import java.util.Properties
 
 plugins {
   alias(libs.plugins.android.application)
@@ -13,11 +14,34 @@ android {
   compileSdk { version = release(37) { minorApiLevel = 0 } }
 
   defaultConfig {
-    applicationId = "com.kgmanager.file"
+    applicationId = "com.aistudio.kgmanager.xqvbtz"
     minSdk = 24
     targetSdk = 37
-    versionCode = 3
-    versionName = "2.3.0"
+    versionCode = 4
+    versionName = "2.4.0"
+
+    val geminiApiKey = run {
+      fun readProp(fileName: String, key: String): String? {
+        val file = rootProject.file(fileName)
+        if (!file.exists()) return null
+        return runCatching {
+          Properties().apply { file.inputStream().use(::load) }
+            .getProperty(key)
+            ?.trim()
+            ?.removeSurrounding("\"")
+            ?.removeSurrounding("'")
+            ?.takeIf { it.isNotBlank() }
+        }.getOrNull()
+      }
+      System.getenv("GEMINI_API_KEY")?.trim()?.takeIf { it.isNotBlank() }
+        ?: readProp(".env", "GEMINI_API_KEY")
+        ?: readProp("local.properties", "GEMINI_API_KEY")
+        ?: ""
+    }
+    val escapedGeminiApiKey = geminiApiKey
+      .replace("\\", "\\\\")
+      .replace("\"", "\\\"")
+    buildConfigField("String", "GEMINI_API_KEY", "\"$escapedGeminiApiKey\"")
 
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
   }
@@ -52,7 +76,7 @@ android {
     debug {
       // Do not remove or modify this signingConfig assignment. It is necessary for Android apps in
       // AI Studio.
-      // signingConfig = signingConfigs.getByName("debugConfig")
+      signingConfig = signingConfigs.getByName("debugConfig")
     }
   }
   compileOptions {
@@ -76,6 +100,7 @@ secrets {
   propertiesFileName = ".env"
   defaultPropertiesFileName = ".env.example"
   ignoreList.add("FIREBASE_APPCHECK_DEBUG_TOKEN")
+  ignoreList.add("GEMINI_API_KEY")
 }
 
 googleServices { missingGoogleServicesStrategy = MissingGoogleServicesStrategy.WARN }
@@ -107,15 +132,16 @@ dependencies {
   implementation(libs.androidx.room.runtime)
   implementation(libs.coil.compose)
   // implementation(libs.converter.moshi)
-  implementation(libs.firebase.ai)
+  // implementation(libs.firebase.ai)
   implementation(libs.firebase.firestore)
   implementation(libs.firebase.auth)
   implementation(libs.androidx.credentials)
   implementation(libs.androidx.credentials.play.services)
   implementation(libs.googleid)
   implementation(libs.zxing.core)
-  implementation(libs.firebase.appcheck.recaptcha)
-  implementation(libs.firebase.appcheck.debug)
+  implementation(libs.zip4j)
+  // implementation(libs.firebase.appcheck.recaptcha)
+  // implementation(libs.firebase.appcheck.debug)
   implementation(libs.kotlinx.coroutines.android)
   implementation(libs.kotlinx.coroutines.core)
   // implementation(libs.logging.interceptor)

@@ -63,6 +63,8 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Switch
+import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -118,6 +120,7 @@ import com.example.ui.theme.CatBlue
 import com.example.ui.theme.CatEmerald
 import com.example.ui.theme.CatPurple
 import com.example.ui.theme.CatRed
+import com.example.ui.theme.gsapTextReveal
 import com.example.data.model.AppMotionLevel
 import com.example.ui.theme.KgMotion
 import com.example.ui.theme.LocalGlassTokens
@@ -439,9 +442,13 @@ fun CloudScreen(
     currentUser: FirebaseUser?,
     backupState: BackupUiState,
     isAuthLoading: Boolean,
+    autoBackupEnabled: Boolean,
+    isBackupSyncing: Boolean,
+    backupStatusMessage: String?,
+    onToggleAutoBackup: (Boolean) -> Unit,
     onSignInWithGoogle: () -> Unit,
     onSignOut: () -> Unit,
-    onQuickBackupRecent: () -> Unit,
+    onBackupAll: () -> Unit,
     onDeleteBackup: (String) -> Unit,
     onBack: () -> Unit,
     modifier: Modifier = Modifier
@@ -541,21 +548,78 @@ fun CloudScreen(
                                 }
                             } else {
                                 key(currentUser.uid) {
-                                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                                        OutlinedButton(
-                                            onClick = onQuickBackupRecent,
+                                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                                        Row(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .clip(RoundedCornerShape(14.dp))
+                                                .background(tokens.textSecondary.copy(alpha = if (tokens.isDark) 0.14f else 0.08f))
+                                                .padding(horizontal = 12.dp, vertical = 8.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.SpaceBetween
+                                        ) {
+                                            Column(modifier = Modifier.weight(1f)) {
+                                                Text(
+                                                    text = "Cadangkan Otomatis",
+                                                    style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.SemiBold),
+                                                    color = tokens.textPrimary
+                                                )
+                                                Text(
+                                                    text = "Sinkron otomatis semua kategori saat membuka aplikasi",
+                                                    style = MaterialTheme.typography.bodySmall,
+                                                    color = tokens.textSecondary
+                                                )
+                                            }
+                                            Spacer(Modifier.width(8.dp))
+                                            Switch(
+                                                checked = autoBackupEnabled,
+                                                onCheckedChange = onToggleAutoBackup,
+                                                colors = SwitchDefaults.colors(checkedTrackColor = tokens.accent),
+                                                modifier = Modifier.testTag("cloud_auto_backup_switch")
+                                            )
+                                        }
+
+                                        Button(
+                                            onClick = onBackupAll,
+                                            enabled = !isBackupSyncing,
                                             shape = RoundedCornerShape(14.dp),
+                                            colors = ButtonDefaults.buttonColors(containerColor = tokens.accent),
                                             modifier = Modifier
                                                 .fillMaxWidth()
                                                 .height(48.dp)
-                                                .testTag("cloud_backup_recent_button")
+                                                .testTag("cloud_backup_all_button")
                                         ) {
-                                            Icon(Icons.Rounded.Backup, contentDescription = null, modifier = Modifier.size(18.dp))
-                                            Spacer(Modifier.width(6.dp))
-                                            Text("Catat Cadangan Foto & File Terbaru", color = tokens.textPrimary)
+                                            if (isBackupSyncing) {
+                                                CircularProgressIndicator(
+                                                    color = Color.White,
+                                                    strokeWidth = 2.dp,
+                                                    modifier = Modifier.size(18.dp)
+                                                )
+                                                Spacer(Modifier.width(8.dp))
+                                                Text("Mencadangkan…", color = Color.White)
+                                            } else {
+                                                Icon(
+                                                    Icons.Rounded.Backup,
+                                                    contentDescription = null,
+                                                    tint = Color.White,
+                                                    modifier = Modifier.size(18.dp)
+                                                )
+                                                Spacer(Modifier.width(8.dp))
+                                                Text("Cadangkan Semua", color = Color.White, fontWeight = FontWeight.SemiBold)
+                                            }
                                         }
+
+                                        if (!backupStatusMessage.isNullOrBlank()) {
+                                            Text(
+                                                text = backupStatusMessage,
+                                                style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.Medium),
+                                                color = tokens.accent,
+                                                modifier = Modifier.gsapTextReveal(0)
+                                            )
+                                        }
+
                                         Text(
-                                            text = "Catatan: Layanan ini menyinkronkan katalog metadata cadangan ke akun Google kamu. Untuk menyimpan salinan file mentah berukuran besar (blob), gunakan pintasan Google Drive di bawah atau aktifkan Firebase Storage di konsol Firebase.",
+                                            text = "Catatan: Fitur ini menyinkronkan katalog metadata cadangan (gambar, video, musik, dokumen, arsip) ke akun Google secara otomatis tanpa duplikat.",
                                             style = MaterialTheme.typography.bodySmall,
                                             color = tokens.textSecondary
                                         )

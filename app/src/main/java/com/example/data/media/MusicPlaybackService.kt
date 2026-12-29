@@ -101,9 +101,21 @@ class MusicPlaybackService : Service() {
 
     override fun onTaskRemoved(rootIntent: Intent?) {
         val player = (application as? KgManagerApp)?.container?.musicPlayer
-        if (player?.state?.value?.isPlaying != true) {
-            shutdownService()
+        if (player?.state?.value?.isPlaying == true) {
+            player.pause()
         }
+        // Sync PAUSED state to MediaSession before stopping foreground so no muted ghost player ticks
+        mediaSession?.let { session ->
+            val pos = player?.state?.value?.positionMs ?: 0L
+            runCatching {
+                session.setPlaybackState(
+                    PlaybackState.Builder()
+                        .setState(PlaybackState.STATE_PAUSED, pos, 0f)
+                        .build()
+                )
+            }
+        }
+        shutdownService()
         super.onTaskRemoved(rootIntent)
     }
 

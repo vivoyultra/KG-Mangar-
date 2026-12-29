@@ -58,7 +58,6 @@ import com.example.data.model.FileCategory
 import com.example.data.model.NavTab
 import com.example.data.model.OverlayScreen
 import com.example.data.model.PendingClipboardMode
-import com.example.data.ai.configureAppCheck
 import com.example.data.repository.MediaAndArchiveEngine
 import com.example.ui.components.FileMenuActions
 import com.example.ui.components.FloatingGlassNavBar
@@ -75,6 +74,7 @@ import com.example.ui.screens.ExplorerScreen
 import com.example.ui.screens.FilePreviewScreen
 import com.example.ui.screens.FullscreenMediaViewer
 import com.example.ui.screens.HomeScreen
+import com.example.ui.screens.InstalledAppsScreen
 import com.example.ui.screens.MediaEditorScreen
 import com.example.ui.screens.SafeFolderScreen
 import com.example.ui.screens.ScannerScreen
@@ -94,7 +94,6 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        configureAppCheck(this, intent)
         enableEdgeToEdge()
         if (savedInstanceState == null) {
             pendingIntentFlow.value = intent
@@ -497,7 +496,8 @@ private fun FilesTabHost(
                 onShare = { vm.shareEntries(listOf(it)) },
                 onStageCopy = { vm.stageClipboard(listOf(it), PendingClipboardMode.COPY) },
                 onStageCut = { vm.stageClipboard(listOf(it), PendingClipboardMode.MOVE) },
-                onToggleSelect = vm::toggleSelection
+                onToggleSelect = vm::toggleSelection,
+                onCreateArchive = vm::createArchiveWithOptions
             )
         }
     )
@@ -590,47 +590,73 @@ private fun ActiveOverlayHost(
 ) {
     when (screen) {
         is OverlayScreen.CategoryBrowser -> {
-            val prefs by vm.preferences.collectAsStateWithLifecycle()
-            val hasAllFilesAccess by vm.hasAllFilesAccess.collectAsStateWithLifecycle()
-            val categoryFiles by vm.categoryFiles.collectAsStateWithLifecycle()
-            val categorySortMode by vm.categorySortMode.collectAsStateWithLifecycle()
-            val isCategoryLoading by vm.isCategoryLoading.collectAsStateWithLifecycle()
-            val pickerActions = remember(vm) {
-                FileMenuActions(
-                    primaryStorageRoot = vm.primaryStorageRoot(),
-                    onInstallApk = vm::installApk,
-                    onViewArchive = vm::viewArchiveContents,
-                    onExtractHere = vm::extractArchiveHere,
-                    onExtractToSubfolder = vm::extractArchiveToSubfolder,
-                    onExtractToFolder = vm::extractArchiveToFolder,
-                    onTestArchive = vm::testArchive,
-                    onQuickZip = vm::compressEntryQuickZip,
-                    onCustomZip = { entry, zipName -> vm.zipSelectedEntries(listOf(entry), zipName) },
-                    onRename = vm::renameEntry,
-                    onDeleteToTrash = { vm.moveToTrash(listOf(it)) },
-                    onShare = { vm.shareEntries(listOf(it)) },
-                    onCopyToFolder = vm::copyEntryToFolder,
-                    onMoveToFolder = vm::moveEntryToFolder
+            if (screen.category == FileCategory.APPS) {
+                val installedApps by vm.installedApps.collectAsStateWithLifecycle()
+                val isAppsLoading by vm.isInstalledAppsLoading.collectAsStateWithLifecycle()
+                val appFilter by vm.appFilterMode.collectAsStateWithLifecycle()
+                val appSort by vm.categorySortMode.collectAsStateWithLifecycle()
+                LaunchedEffect(Unit) {
+                    vm.loadInstalledApps(force = false)
+                }
+                InstalledAppsScreen(
+                    apps = installedApps,
+                    isLoading = isAppsLoading,
+                    filterMode = appFilter,
+                    sortMode = appSort,
+                    onChangeFilter = vm::setAppFilterMode,
+                    onChangeSortMode = vm::setCategorySortMode,
+                    onRefresh = { vm.loadInstalledApps(force = true) },
+                    onLaunchApp = vm::launchInstalledApp,
+                    onExtractApk = vm::extractInstalledAppApk,
+                    onShareApk = vm::shareInstalledAppApk,
+                    onOpenAppInfo = vm::openInstalledAppInfo,
+                    onUninstallApp = vm::uninstallInstalledApp,
+                    onBack = vm::popOverlay
+                )
+            } else {
+                val prefs by vm.preferences.collectAsStateWithLifecycle()
+                val hasAllFilesAccess by vm.hasAllFilesAccess.collectAsStateWithLifecycle()
+                val categoryFiles by vm.categoryFiles.collectAsStateWithLifecycle()
+                val categorySortMode by vm.categorySortMode.collectAsStateWithLifecycle()
+                val isCategoryLoading by vm.isCategoryLoading.collectAsStateWithLifecycle()
+                val pickerActions = remember(vm) {
+                    FileMenuActions(
+                        primaryStorageRoot = vm.primaryStorageRoot(),
+                        onInstallApk = vm::installApk,
+                        onViewArchive = vm::viewArchiveContents,
+                        onExtractHere = vm::extractArchiveHere,
+                        onExtractToSubfolder = vm::extractArchiveToSubfolder,
+                        onExtractToFolder = vm::extractArchiveToFolder,
+                        onTestArchive = vm::testArchive,
+                        onQuickZip = vm::compressEntryQuickZip,
+                        onCustomZip = { entry, zipName -> vm.zipSelectedEntries(listOf(entry), zipName) },
+                        onRename = vm::renameEntry,
+                        onDeleteToTrash = { vm.moveToTrash(listOf(it)) },
+                        onShare = { vm.shareEntries(listOf(it)) },
+                        onCopyToFolder = vm::copyEntryToFolder,
+                        onMoveToFolder = vm::moveEntryToFolder,
+                        onCreateArchive = vm::createArchiveWithOptions
+                    )
+                }
+                CategoryBrowserScreen(
+                    category = screen.category,
+                    files = categoryFiles,
+                    sortMode = categorySortMode,
+                    isLoading = isCategoryLoading,
+                    hasAllFilesAccess = hasAllFilesAccess,
+                    isGridMode = prefs.isGridMode,
+                    onBack = vm::popOverlay,
+                    onChangeSortMode = vm::setCategorySortMode,
+                    onRequestAllFilesAccess = requestAllFilesAccess,
+                    onEntryClick = { entry ->
+                        when {
+                            entry.isAudio -> vm.playMusic(entry, categoryFiles)
+                            else -> vm.pushOverlay(OverlayScreen.Preview(entry))
+                        }
+                    },
+                    fileMenuActions = pickerActions
                 )
             }
-            CategoryBrowserScreen(
-                category = screen.category,
-                files = categoryFiles,
-                sortMode = categorySortMode,
-                isLoading = isCategoryLoading,
-                hasAllFilesAccess = hasAllFilesAccess,
-                isGridMode = prefs.isGridMode,
-                onBack = vm::popOverlay,
-                onChangeSortMode = vm::setCategorySortMode,
-                onRequestAllFilesAccess = requestAllFilesAccess,
-                onEntryClick = { entry ->
-                    when {
-                        entry.isAudio -> vm.playMusic(entry, categoryFiles)
-                        else -> vm.pushOverlay(OverlayScreen.Preview(entry))
-                    }
-                },
-                fileMenuActions = pickerActions
-            )
         }
         OverlayScreen.Share -> {
             val serverStatus by vm.serverStatus.collectAsStateWithLifecycle()
@@ -686,18 +712,25 @@ private fun ActiveOverlayHost(
             )
         }
         OverlayScreen.Cloud -> {
+            val prefs by vm.preferences.collectAsStateWithLifecycle()
             val cloudServices by vm.cloudServices.collectAsStateWithLifecycle()
             val authUser by vm.authUser.collectAsStateWithLifecycle()
             val backupState by vm.backupState.collectAsStateWithLifecycle()
             val isAuthLoading by vm.isAuthLoading.collectAsStateWithLifecycle()
+            val isBackupSyncing by vm.isBackupSyncing.collectAsStateWithLifecycle()
+            val backupStatusMessage by vm.backupStatusMessage.collectAsStateWithLifecycle()
             CloudScreen(
                 services = cloudServices,
                 currentUser = authUser,
                 backupState = backupState,
                 isAuthLoading = isAuthLoading,
+                autoBackupEnabled = prefs.autoBackupEnabled,
+                isBackupSyncing = isBackupSyncing,
+                backupStatusMessage = backupStatusMessage,
+                onToggleAutoBackup = vm::setAutoBackupEnabled,
                 onSignInWithGoogle = { vm.signInWithGoogle(activity) },
                 onSignOut = vm::signOutGoogle,
-                onQuickBackupRecent = vm::backupRecentToCloud,
+                onBackupAll = { vm.backupAllToCloud(isAuto = false) },
                 onDeleteBackup = vm::deleteCloudBackup,
                 onBack = vm::popOverlay
             )
@@ -722,7 +755,8 @@ private fun ActiveOverlayHost(
                     onDeleteToTrash = { vm.moveToTrash(listOf(it)) },
                     onShare = { vm.shareEntries(listOf(it)) },
                     onCopyToFolder = vm::copyEntryToFolder,
-                    onMoveToFolder = vm::moveEntryToFolder
+                    onMoveToFolder = vm::moveEntryToFolder,
+                    onCreateArchive = vm::createArchiveWithOptions
                 )
             }
             SearchScreen(

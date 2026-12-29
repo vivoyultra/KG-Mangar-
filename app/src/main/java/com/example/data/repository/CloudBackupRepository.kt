@@ -216,6 +216,68 @@ class CloudBackupRepository(private val context: Context) {
         }
     }
 
+    suspend fun recordBackupsBatch(
+        items: List<Pair<FileEntry, FileCategory?>>,
+        existingPaths: Set<String>
+    ): Result<Int> {
+        val uid = auth.currentUser?.uid
+            ?: return Result.failure(IllegalStateException("Silakan masuk dengan Google terlebih dahulu"))
+        if (items.isEmpty()) return Result.success(0)
+
+        val uniquePending = items
+            .distinctBy { it.first.path.trim() }
+            .filter { (entry, _) -> entry.path.trim() !in existingPaths }
+        if (uniquePending.isEmpty()) return Result.success(0)
+
+        val path = "users/$uid/backups"
+        val collectionRef = db.collection("users").document(uid).collection("backups")
+        return try {
+            var written = 0
+            for (chunk in uniquePending.chunked(400)) {
+                val batch = db.batch()
+                for ((entry, category) in chunk) {
+                    val mappedCategory = when (category) {
+                        FileCategory.IMAGES -> "IMAGE"
+                        FileCategory.VIDEOS -> "VIDEO"
+                        FileCategory.AUDIO -> "AUDIO"
+                        FileCategory.DOCUMENTS -> "DOCUMENT"
+                        FileCategory.ARCHIVES -> "ARCHIVE"
+                        FileCategory.APPS -> "APP"
+                        null -> when {
+                            entry.isImage -> "IMAGE"
+                            entry.isVideo -> "VIDEO"
+                            entry.isAudio -> "AUDIO"
+                            entry.isArchive -> "ARCHIVE"
+                            entry.isApk -> "APP"
+                            entry.mimeType.startsWith("text/") || entry.extension in FileCategory.DOCUMENTS.extensions -> "DOCUMENT"
+                            else -> "OTHER"
+                        }
+                    }
+                    val docRef = collectionRef.document()
+                    val payload = hashMapOf<String, Any>(
+                        "userId" to uid,
+                        "fileName" to entry.name.trim().take(255).ifEmpty { "file" },
+                        "category" to mappedCategory,
+                        "sizeBytes" to entry.sizeBytes.coerceIn(0L, 1099511627776L),
+                        "localPath" to entry.path.trim().take(1024).ifEmpty { "/" },
+                        "mimeType" to entry.mimeType.trim().take(128).ifEmpty { "application/octet-stream" },
+                        "createdAt" to FieldValue.serverTimestamp(),
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                    batch.set(docRef, payload)
+                }
+                batch.commit().await()
+                written += chunk.size
+            }
+            Result.success(written)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.WRITE, path)
+            Result.failure(e)
+        }
+    }
+
     suspend fun deleteBackup(backupId: String): Result<Unit> {
         val uid = auth.currentUser?.uid
             ?: return Result.failure(IllegalStateException("Silakan masuk dengan Google terlebih dahulu"))

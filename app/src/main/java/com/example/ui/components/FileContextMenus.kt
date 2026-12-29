@@ -56,6 +56,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.example.data.model.ArchiveCreateOptions
 import com.example.data.model.FileEntry
 import com.example.data.repository.ArchiveTestResult
 import com.example.data.repository.MediaAndArchiveEngine
@@ -63,8 +64,10 @@ import com.example.ui.screens.FolderPickerDialog
 import com.example.ui.screens.TextInputDialog
 import com.example.ui.theme.CatEmerald
 import com.example.ui.theme.CatRed
+import com.example.ui.theme.KgMotion
 import com.example.ui.theme.LocalGlassTokens
 import com.example.ui.theme.gsapReveal
+import com.example.ui.theme.gsapTextReveal
 import com.example.util.formatFileSize
 import com.example.util.formatTimestamp
 import java.io.File
@@ -90,7 +93,8 @@ class FileMenuActions(
     val onStageCut: ((FileEntry) -> Unit)? = null,
     val onCopyToFolder: ((FileEntry, File) -> Unit)? = null,
     val onMoveToFolder: ((FileEntry, File) -> Unit)? = null,
-    val onToggleSelect: ((FileEntry) -> Unit)? = null
+    val onToggleSelect: ((FileEntry) -> Unit)? = null,
+    val onCreateArchive: ((List<FileEntry>, ArchiveCreateOptions) -> Unit)? = null
 )
 
 class FileContextMenuController {
@@ -412,46 +416,27 @@ fun FileContextMenuHost(
         )
     }
 
-    // 5. Real Compress (custom ZIP name) Dialog
+    // 5. Full ZArchiver-style "Buat Arsip" Dialog (Zip4j)
     controller.compressEntry?.let { target ->
-        val defaultName = if (target.isDirectory) target.name else target.name.substringBeforeLast('.').ifBlank { "Arsip_KG" }
-        var zipName by remember(target.id) { mutableStateOf(defaultName) }
-        FocusedGlassDialog(
-            onDismissRequest = { controller.compressEntry = null },
-            title = { Text("Kompres ke ZIP") },
-            content = {
-                Text(
-                    text = "Buat arsip ZIP asli untuk \"${target.name}\".",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = tokens.textSecondary
-                )
-                Spacer(Modifier.height(6.dp))
-                OutlinedTextField(
-                    value = zipName,
-                    onValueChange = { zipName = it },
-                    placeholder = { Text("Nama arsip") },
-                    suffix = { Text(".zip") },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth()
-                )
-            },
-            confirmButton = {
-                TextButton(
-                    onClick = {
-                        val trimmed = zipName.trim()
-                        if (trimmed.isNotEmpty()) {
-                            controller.compressEntry = null
-                            actions.onCustomZip(target, trimmed)
-                        }
-                    },
-                    enabled = zipName.isNotBlank()
-                ) {
-                    Text("Kompres")
-                }
-            },
-            dismissButton = {
-                TextButton(onClick = { controller.compressEntry = null }) {
-                    Text("Batal")
+        val defaultDest = remember(target.id) {
+            val file = File(target.path)
+            if (file.parentFile?.exists() == true && !target.isSaf) {
+                file.parentFile!!
+            } else {
+                actions.primaryStorageRoot
+            }
+        }
+        CreateArchiveDialog(
+            targets = listOf(target),
+            defaultDestinationDir = defaultDest,
+            primaryStorageRoot = actions.primaryStorageRoot,
+            onDismiss = { controller.compressEntry = null },
+            onConfirm = { options ->
+                controller.compressEntry = null
+                if (actions.onCreateArchive != null) {
+                    actions.onCreateArchive.invoke(listOf(target), options)
+                } else {
+                    actions.onCustomZip(target, options.archiveName.removeSuffix(".zip"))
                 }
             }
         )
@@ -596,7 +581,7 @@ private fun PopupMenuActionRow(
         modifier = Modifier
             .fillMaxWidth()
             .heightIn(min = 48.dp)
-            .gsapReveal(index = index, slideYDp = 8.dp, startScale = 0.98f, durationMs = 260, staggerMs = 22L)
+            .gsapReveal(index = index, slideYDp = 8.dp, startScale = 0.985f, durationMs = KgMotion.TEXT_MS, staggerMs = 14L)
             .clip(RoundedCornerShape(14.dp))
             .clickable(
                 interactionSource = remember { MutableInteractionSource() },

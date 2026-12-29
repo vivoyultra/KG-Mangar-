@@ -235,6 +235,21 @@ class KgMusicPlayer(context: Context) {
         }
     }
 
+    fun pause() {
+        val mp = mediaPlayer
+        val cur = _state.value
+        stopProgressPolling()
+        val pos = runCatching {
+            if (mp != null && mp.isPlaying) {
+                mp.pause()
+                mp.currentPosition.toLong().coerceAtLeast(0L)
+            } else {
+                mp?.currentPosition?.toLong()?.coerceAtLeast(0L) ?: cur.positionMs
+            }
+        }.getOrDefault(cur.positionMs)
+        _state.value = cur.copy(isPlaying = false, positionMs = pos)
+    }
+
     fun playNext() {
         val cur = _state.value
         if (cur.queue.isEmpty()) return

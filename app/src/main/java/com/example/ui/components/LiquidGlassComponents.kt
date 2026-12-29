@@ -116,6 +116,7 @@ import com.example.ui.theme.LocalGlassTokens
 import com.example.ui.theme.LocalMotionLevel
 import com.example.ui.theme.gsapPressScale
 import com.example.ui.theme.gsapReveal
+import com.example.ui.theme.gsapTextReveal
 
 /**
  * GSAP-inspired GPU-only entrance animation (Power4 / Expo Out stagger).
@@ -124,10 +125,10 @@ import com.example.ui.theme.gsapReveal
 @Composable
 fun Modifier.softEntrance(index: Int = 0): Modifier = this.gsapReveal(
     index = index,
-    slideYDp = 16.dp,
-    startScale = 0.972f,
-    durationMs = 390,
-    staggerMs = 36L
+    slideYDp = 12.dp,
+    startScale = 0.976f,
+    durationMs = KgMotion.REVEAL_MS,
+    staggerMs = 18L
 )
 
 @Composable
@@ -325,7 +326,7 @@ fun FocusedGlassDialog(
         val motionLevel = LocalMotionLevel.current
         val density = LocalDensity.current
         val slidePx = remember(density, motionLevel) {
-            with(density) { (18.dp * KgMotion.slideScaleFor(motionLevel)).toPx() }
+            with(density) { (12.dp * KgMotion.slideScaleFor(motionLevel)).toPx() }
         }
         val entrance = remember { Animatable(if (motionLevel == AppMotionLevel.OFF) 1f else 0f) }
         LaunchedEffect(motionLevel) {
@@ -335,7 +336,7 @@ fun FocusedGlassDialog(
                 entrance.animateTo(
                     targetValue = 1f,
                     animationSpec = tween(
-                        durationMillis = KgMotion.durationFor(motionLevel, 320),
+                        durationMillis = KgMotion.durationFor(motionLevel, KgMotion.POPUP_MS),
                         easing = KgMotion.ExpoOut
                     )
                 )
@@ -461,7 +462,7 @@ fun FocusedGlassDropdownMenu(
                 entrance.animateTo(
                     targetValue = 1f,
                     animationSpec = tween(
-                        durationMillis = KgMotion.durationFor(motionLevel, 280),
+                        durationMillis = KgMotion.durationFor(motionLevel, 200),
                         easing = KgMotion.ExpoOut
                     )
                 )
@@ -719,7 +720,7 @@ fun GlassBackHeader(
             color = tokens.textPrimary,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
-            modifier = Modifier.weight(1f)
+            modifier = Modifier.weight(1f).gsapTextReveal(index = 0)
         )
         trailing?.invoke()
     }

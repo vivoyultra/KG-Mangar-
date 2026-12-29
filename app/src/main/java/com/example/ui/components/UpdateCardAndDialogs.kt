@@ -64,6 +64,7 @@ import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import com.example.data.update.UpdateReleaseInfo
 import com.example.ui.theme.LocalGlassTokens
+import com.example.ui.theme.gsapPopupEntrance
 import com.example.util.formatFileSize
 import java.io.File
 
@@ -341,6 +342,7 @@ fun AdminReleaseDialog(
                 .fillMaxWidth()
                 .padding(horizontal = 20.dp)
                 .widthIn(max = 480.dp)
+                .gsapPopupEntrance()
                 .clip(dialogShape)
                 .background(if (tokens.isDark) Color(0xF2182033) else Color(0xF7F4F7FC))
                 .border(width = 1.dp, brush = tokens.cardBorderBrush, shape = dialogShape)
@@ -614,6 +616,7 @@ fun UpdateAvailableDialog(
                 .fillMaxWidth()
                 .padding(horizontal = 24.dp)
                 .widthIn(max = 460.dp)
+                .gsapPopupEntrance()
                 .clip(dialogShape)
                 .background(if (tokens.isDark) Color(0xF2182033) else Color(0xF7F4F7FC))
                 .border(

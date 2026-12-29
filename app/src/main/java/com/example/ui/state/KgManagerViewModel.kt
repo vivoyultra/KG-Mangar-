@@ -16,10 +16,12 @@ import com.example.data.local.SafeVaultItemEntity
 import com.example.data.local.TrashItemEntity
 import com.example.data.media.MusicPlaybackService
 import com.example.data.media.MusicPlayerState
+import com.example.data.model.AppFilterMode
 import com.example.data.model.AppFontStyle
 import com.example.data.model.AppMotionLevel
 import com.example.data.model.AppPreferences
 import com.example.data.model.AppThemeMode
+import com.example.data.model.ArchiveCreateOptions
 import com.example.data.model.CategorySortMode
 import com.example.data.model.ClipboardState
 import com.example.data.model.CloudService
@@ -35,8 +37,11 @@ import com.example.data.model.SortOption
 import com.example.data.model.StorageInfo
 import com.example.data.repository.ArchiveTestResult
 import com.example.data.repository.BackupUiState
+import com.example.data.repository.InstalledAppInfo
+import com.example.data.repository.InstalledAppsRepository
 import com.example.data.repository.MediaAndArchiveEngine
 import com.example.data.repository.ScannerAndArchiveHelper
+import com.example.data.repository.Zip4jArchiveEngine
 import com.example.data.server.TransferForegroundService
 import com.example.data.update.ApkDownloadResult
 import com.example.data.update.AppUpdateChecker
@@ -58,10 +63,12 @@ import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.flatMapLatest
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import java.io.File
 
 data class ExplorerUiState(
@@ -188,6 +195,23 @@ class KgManagerViewModel(application: Application) : AndroidViewModel(applicatio
     private val _isBusyPdf = MutableStateFlow(false)
     val isBusyPdf: StateFlow<Boolean> = _isBusyPdf.asStateFlow()
 
+    private val _installedApps = MutableStateFlow<List<InstalledAppInfo>>(emptyList())
+    val installedApps: StateFlow<List<InstalledAppInfo>> = _installedApps.asStateFlow()
+
+    private val _isInstalledAppsLoading = MutableStateFlow(false)
+    val isInstalledAppsLoading: StateFlow<Boolean> = _isInstalledAppsLoading.asStateFlow()
+
+    private val _appFilterMode = MutableStateFlow(AppFilterMode.USER)
+    val appFilterMode: StateFlow<AppFilterMode> = _appFilterMode.asStateFlow()
+
+    private val _isBackupSyncing = MutableStateFlow(false)
+    val isBackupSyncing: StateFlow<Boolean> = _isBackupSyncing.asStateFlow()
+
+    private val _backupStatusMessage = MutableStateFlow<String?>(null)
+    val backupStatusMessage: StateFlow<String?> = _backupStatusMessage.asStateFlow()
+
+    private var autoBackupDoneThisSession = false
+
     private val _messages = MutableSharedFlow<String>(extraBufferCapacity = 8)
     val messages: SharedFlow<String> = _messages.asSharedFlow()
 
@@ -201,6 +225,14 @@ class KgManagerViewModel(application: Application) : AndroidViewModel(applicatio
             // Defer remote update check slightly so first frame and animations stay locked at 60fps
             delay(1200L)
             checkForAppUpdate(isAutoCheck = true)
+        }
+        viewModelScope.launch {
+            // Automatic cloud metadata backup when signed in & enabled
+            delay(2600L)
+            if (!autoBackupDoneThisSession && authUser.value != null && preferences.value.autoBackupEnabled && storageRepo.hasAllFilesAccess()) {
+                autoBackupDoneThisSession = true
+                backupAllToCloud(isAuto = true)
+            }
         }
     }
 
@@ -730,6 +762,84 @@ class KgManagerViewModel(application: Application) : AndroidViewModel(applicatio
         zipSelectedEntries(listOf(entry), "$baseName.zip", targetDirOverride = targetDir)
     }
 
+    fun createArchiveWithOptions(sources: List<FileEntry>, options: ArchiveCreateOptions) {
+        if (sources.isEmpty()) return
+        viewModelScope.launch {
+            _messages.tryEmit("Membuat arsip '${options.archiveName}'…")
+            Zip4jArchiveEngine.createArchives(sources, options)
+                .onSuccess { created ->
+                    val summary = when {
+                        created.size > 1 -> "${created.size} arsip ZIP berhasil dibuat"
+                        options.splitSizeBytes > 0L -> "Arsip volume '${created.first().name}' berhasil dibuat"
+                        else -> "Arsip '${created.first().name}' berhasil dibuat"
+                    }
+                    _messages.tryEmit(summary)
+                    clearSelection()
+                    reloadCurrentDirectory()
+                    refreshActiveCategoryIfAny()
+                    _internalStorage.value = storageRepo.getInternalStorageInfo()
+                }
+                .onFailure { err ->
+                    _messages.tryEmit(err.localizedMessage ?: "Gagal membuat arsip ZIP")
+                }
+        }
+    }
+
+    fun loadInstalledApps(force: Boolean = false) {
+        if (_isInstalledAppsLoading.value) return
+        if (!force && _installedApps.value.isNotEmpty()) return
+        _isInstalledAppsLoading.value = true
+        viewModelScope.launch {
+            val loaded = InstalledAppsRepository.loadInstalledApps(getApplication())
+            _installedApps.value = loaded
+            _isInstalledAppsLoading.value = false
+        }
+    }
+
+    fun setAppFilterMode(mode: AppFilterMode) {
+        _appFilterMode.value = mode
+    }
+
+    fun launchInstalledApp(app: InstalledAppInfo) {
+        if (!InstalledAppsRepository.launchApp(getApplication(), app.packageName)) {
+            _messages.tryEmit("Tidak dapat membuka ${app.appName}")
+        }
+    }
+
+    fun openInstalledAppInfo(app: InstalledAppInfo) {
+        if (!InstalledAppsRepository.openAppInfo(getApplication(), app.packageName)) {
+            _messages.tryEmit("Gagal membuka info aplikasi")
+        }
+    }
+
+    fun uninstallInstalledApp(app: InstalledAppInfo) {
+        if (!InstalledAppsRepository.uninstallApp(getApplication(), app.packageName)) {
+            _messages.tryEmit("Gagal membuka dialog copot pemasangan")
+        }
+    }
+
+    fun extractInstalledAppApk(app: InstalledAppInfo) {
+        viewModelScope.launch {
+            _messages.tryEmit("Mengekstrak APK ${app.appName}…")
+            InstalledAppsRepository.extractApk(app)
+                .onSuccess { out ->
+                    _messages.tryEmit("APK tersimpan di Download/KG Manager/Apps/${out.name}")
+                    reloadCurrentDirectory()
+                }
+                .onFailure { err ->
+                    _messages.tryEmit(err.localizedMessage ?: "Gagal mengekstrak APK")
+                }
+        }
+    }
+
+    fun shareInstalledAppApk(app: InstalledAppInfo) {
+        viewModelScope.launch {
+            if (!InstalledAppsRepository.shareAppApk(getApplication(), app)) {
+                _messages.tryEmit("Gagal membagikan APK ${app.appName}")
+            }
+        }
+    }
+
     fun extractArchive(entry: FileEntry) {
         extractArchiveToSubfolder(entry)
     }
@@ -961,23 +1071,95 @@ class KgManagerViewModel(application: Application) : AndroidViewModel(applicatio
             .onSuccess { _messages.tryEmit("Berhasil keluar dari akun Google") }
     }
 
-    fun backupRecentToCloud() = viewModelScope.launch {
+    fun setAutoBackupEnabled(enabled: Boolean) = viewModelScope.launch {
+        prefsRepo.setAutoBackupEnabled(enabled)
+        _backupStatusMessage.value = if (enabled) {
+            "Cadangan otomatis diaktifkan"
+        } else {
+            "Cadangan otomatis dimatikan"
+        }
+        if (enabled && authUser.value != null && storageRepo.hasAllFilesAccess()) {
+            backupAllToCloud(isAuto = true)
+        }
+    }
+
+    fun backupRecentToCloud() {
+        backupAllToCloud(isAuto = false)
+    }
+
+    fun backupAllToCloud(isAuto: Boolean = false) = viewModelScope.launch {
         if (authUser.value == null) {
-            _messages.tryEmit("Silakan masuk dengan Google terlebih dahulu")
+            if (!isAuto) _messages.tryEmit("Silakan masuk dengan Google terlebih dahulu")
             return@launch
         }
-        val items = storageRepo.getRecentImages(5)
-        if (items.isEmpty()) {
-            _messages.tryEmit("Belum ada foto terbaru untuk dicatat")
+        if (_isBackupSyncing.value) return@launch
+        if (!storageRepo.hasAllFilesAccess()) {
+            if (!isAuto) _messages.tryEmit("Izinkan akses semua file terlebih dahulu")
             return@launch
         }
-        var okCount = 0
-        for (entry in items) {
-            if (cloudBackupRepo.recordBackup(entry, FileCategory.IMAGES).isSuccess) {
-                okCount++
+
+        _isBackupSyncing.value = true
+        _backupStatusMessage.value = if (isAuto) {
+            "Memeriksa cadangan otomatis…"
+        } else {
+            "Mengumpulkan semua kategori file…"
+        }
+
+        try {
+            val settled = withTimeoutOrNull(8_000L) {
+                backupState.first { it is BackupUiState.Ready || it is BackupUiState.Error }
             }
+            val existingPaths = (settled as? BackupUiState.Ready)
+                ?.items
+                ?.map { it.localPath.trim() }
+                ?.toSet()
+                .orEmpty()
+
+            val batchCandidates = withContext(Dispatchers.IO) {
+                val collected = mutableListOf<Pair<FileEntry, FileCategory?>>()
+                val categories = listOf(
+                    FileCategory.IMAGES,
+                    FileCategory.VIDEOS,
+                    FileCategory.AUDIO,
+                    FileCategory.DOCUMENTS,
+                    FileCategory.ARCHIVES
+                )
+                for (cat in categories) {
+                    val items = storageRepo.queryCategory(
+                        category = cat,
+                        showHidden = false,
+                        sortOption = SortOption.DATE,
+                        sortDirection = SortDirection.DESC
+                    ).take(40)
+                    items.forEach { collected.add(it to cat) }
+                }
+                collected
+            }
+
+            if (batchCandidates.isEmpty()) {
+                _backupStatusMessage.value = "Belum ada file ditemukan untuk dicadangkan"
+                if (!isAuto) _messages.tryEmit("Belum ada file untuk dicadangkan")
+                return@launch
+            }
+
+            cloudBackupRepo.recordBackupsBatch(batchCandidates, existingPaths)
+                .onSuccess { added ->
+                    val msg = if (added > 0) {
+                        "$added file baru tersinkron otomatis ke akun Google"
+                    } else {
+                        "Semua file (${existingPaths.size}) sudah tersinkron di akun Google"
+                    }
+                    _backupStatusMessage.value = msg
+                    if (!isAuto || added > 0) _messages.tryEmit(msg)
+                }
+                .onFailure { err ->
+                    val msg = err.localizedMessage ?: "Gagal menyinkronkan cadangan"
+                    _backupStatusMessage.value = msg
+                    if (!isAuto) _messages.tryEmit(msg)
+                }
+        } finally {
+            _isBackupSyncing.value = false
         }
-        _messages.tryEmit("$okCount metadata foto tersinkron ke akun Google")
     }
 
     fun deleteCloudBackup(backupId: String) = viewModelScope.launch {

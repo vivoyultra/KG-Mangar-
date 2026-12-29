@@ -1,6 +1,7 @@
 package com.example.data.model
 
 import androidx.compose.runtime.Immutable
+import java.io.File
 
 enum class NavTab(val label: String) {
     HOME("Beranda"),
@@ -20,6 +21,40 @@ enum class FileCategory(
     ARCHIVES("Arsip", setOf("zip", "rar", "7z", "tar", "gz", "bz2", "xz", "iso")),
     APPS("Aplikasi", setOf("apk", "xapk", "apks", "aab"))
 }
+
+enum class AppFilterMode(val label: String) {
+    USER("Pengguna"),
+    ALL("Semua"),
+    SYSTEM("Sistem")
+}
+
+enum class ArchiveCompressionLevel(val label: String) {
+    STORE("Tanpa kompresi"),
+    FASTEST("Tercepat"),
+    FAST("Cepat"),
+    NORMAL("Normal"),
+    MAXIMUM("Maksimum"),
+    ULTRA("Ultra")
+}
+
+enum class ArchiveEncryptionMode(val label: String) {
+    NONE("Tidak ada"),
+    ZIP_CRYPTO("ZipCrypto"),
+    AES_128("AES-128"),
+    AES_256("Data (AES-256)")
+}
+
+@Immutable
+data class ArchiveCreateOptions(
+    val archiveName: String,
+    val destinationDir: File,
+    val compressionLevel: ArchiveCompressionLevel = ArchiveCompressionLevel.NORMAL,
+    val encryptionMode: ArchiveEncryptionMode = ArchiveEncryptionMode.NONE,
+    val password: String = "",
+    val splitSizeBytes: Long = 0L,
+    val deleteSourcesAfter: Boolean = false,
+    val separateArchives: Boolean = false
+)
 
 enum class SortOption(val label: String) {
     NAME("Nama"),
@@ -179,7 +214,8 @@ data class AppPreferences(
     val serverPort: Int = 8080,
     val pinHash: String = "",
     val pinSalt: String = "",
-    val updateSourceUrl: String = ""
+    val updateSourceUrl: String = "",
+    val autoBackupEnabled: Boolean = true
 ) {
     val isPinConfigured: Boolean get() = pinHash.isNotEmpty() && pinSalt.isNotEmpty()
 }

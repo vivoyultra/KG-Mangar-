@@ -43,6 +43,7 @@ class PreferencesRepository(private val context: Context) {
         val PIN_HASH = stringPreferencesKey("vault_pin_hash")
         val PIN_SALT = stringPreferencesKey("vault_pin_salt")
         val UPDATE_SOURCE_URL = stringPreferencesKey("update_source_url")
+        val AUTO_BACKUP_ENABLED = booleanPreferencesKey("auto_backup_enabled")
     }
 
     val preferencesFlow: Flow<AppPreferences> = context.kgDataStore.data
@@ -72,7 +73,8 @@ class PreferencesRepository(private val context: Context) {
                 serverPort = prefs[Keys.SERVER_PORT] ?: 8080,
                 pinHash = prefs[Keys.PIN_HASH] ?: "",
                 pinSalt = prefs[Keys.PIN_SALT] ?: "",
-                updateSourceUrl = prefs[Keys.UPDATE_SOURCE_URL] ?: ""
+                updateSourceUrl = prefs[Keys.UPDATE_SOURCE_URL] ?: "",
+                autoBackupEnabled = prefs[Keys.AUTO_BACKUP_ENABLED] ?: true
             )
         }
 
@@ -116,6 +118,10 @@ class PreferencesRepository(private val context: Context) {
 
     suspend fun setUpdateSourceUrl(url: String) {
         context.kgDataStore.edit { it[Keys.UPDATE_SOURCE_URL] = url.trim() }
+    }
+
+    suspend fun setAutoBackupEnabled(enabled: Boolean) {
+        context.kgDataStore.edit { it[Keys.AUTO_BACKUP_ENABLED] = enabled }
     }
 
     suspend fun addSafTreeUri(uriString: String) {
