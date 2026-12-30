@@ -14,7 +14,7 @@ android {
   compileSdk { version = release(37) { minorApiLevel = 0 } }
 
   defaultConfig {
-    applicationId = "com.kgmanager.file"
+    applicationId = "com.aistudio.kgmanager.xqvbtz"
     minSdk = 24
     targetSdk = 37
     versionCode = 4
