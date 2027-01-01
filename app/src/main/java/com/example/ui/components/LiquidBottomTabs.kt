@@ -96,9 +96,15 @@ import com.example.ui.theme.LocalGlassTokens
 import com.example.ui.theme.LocalMotionLevel
 import kotlin.math.abs
 import kotlin.math.roundToInt
+import kotlin.math.sqrt
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+
+private class JellyPhysicsState {
+    var velocity: Float = 0f
+}
 
 /**
  * Provides the active lens magnification scale factor read strictly inside `graphicsLayer`
@@ -185,6 +191,7 @@ fun LiquidBottomTabs(
     val position = remember { Animatable(safeSelectedIndex.toFloat()) }
     val press = remember { Animatable(0f) }
     val jelly = remember { Animatable(0f) }
+    val jellyPhysics = remember { JellyPhysicsState() }
     var pressed by remember { mutableStateOf(false) }
     var isGliding by remember { mutableStateOf(false) }
     var glideToken by remember { mutableStateOf(0L) }
@@ -193,29 +200,60 @@ fun LiquidBottomTabs(
     var pressJob by remember { mutableStateOf<Job?>(null) }
     var isInitialized by remember { mutableStateOf(false) }
 
-    // Single frame-driven jelly controller — runs ONLY while pressed OR actively gliding between tabs,
-    // settles smoothly back to 0 when stopped, and exits completely when idle (zero idle animations).
+    // Single frame-driven jelly controller — steps exact spring(0.5f, 300f) directly inside
+    // withFrameNanos with ZERO per-frame coroutine launches/cancellations (which previously
+    // cancelled jelly.animateTo before it could tick a single frame).
+    // Runs only while pressed, gliding, or settling back to 0, then exits cleanly (zero idle loops).
     LaunchedEffect(pressed || isGliding) {
-        if (!pressed && !isGliding) {
-            jelly.animateTo(0f, spring(0.5f, 300f))
+        if (!pressed && !isGliding &&
+            abs(jelly.value) < 0.001f &&
+            abs(jellyPhysics.velocity) < 0.005f
+        ) {
+            jelly.snapTo(0f)
+            jellyPhysics.velocity = 0f
             return@LaunchedEffect
         }
-        var last = position.value
+
+        val stiffness = 300f
+        val dampingRatio = 0.5f
+        val damping = 2f * dampingRatio * sqrt(stiffness)
+
+        var lastPos = position.value
         var lastTime = withFrameNanos { it }
-        var jellyJob: Job? = null
         while (true) {
             val now = withFrameNanos { it }
-            val seconds = (now - lastTime) / 1e9f
-            if (seconds <= 0f) {
-                lastTime = now
-                continue
-            }
-            val speed = (position.value - last) / seconds // tab per detik
-            last = position.value
+            val rawSeconds = (now - lastTime) / 1e9f
             lastTime = now
-            jellyJob?.cancel()
-            jellyJob = launch {
-                jelly.animateTo((speed * 0.05f).coerceIn(-0.2f, 0.2f), spring(0.5f, 300f))
+            if (rawSeconds <= 0f) continue
+
+            val curPos = position.value
+            val speed = (curPos - lastPos) / rawSeconds.coerceAtLeast(0.001f) // tab per detik
+            lastPos = curPos
+
+            val targetJelly = if (pressed || isGliding) {
+                (speed * 0.05f).coerceIn(-0.2f, 0.2f)
+            } else {
+                0f
+            }
+
+            // Sub-stepped semi-implicit Euler keeps spring(0.5f, 300f) accurate & stable at 60/90/120Hz
+            val dtTotal = rawSeconds.coerceIn(0.001f, 0.032f)
+            val steps = (dtTotal / 0.004f).toInt().coerceIn(1, 8)
+            val dt = dtTotal / steps
+            var x = jelly.value
+            var v = jellyPhysics.velocity
+            repeat(steps) {
+                val force = -stiffness * (x - targetJelly) - damping * v
+                v += force * dt
+                x += v * dt
+            }
+            jellyPhysics.velocity = v
+            jelly.snapTo(x)
+
+            if (!pressed && !isGliding && abs(x) < 0.001f && abs(v) < 0.005f) {
+                jelly.snapTo(0f)
+                jellyPhysics.velocity = 0f
+                break
             }
         }
     }
@@ -251,6 +289,7 @@ fun LiquidBottomTabs(
             pressJob?.cancel()
             pressed = false
             isGliding = false
+            jellyPhysics.velocity = 0f
             position.snapTo(target)
             press.snapTo(0f)
             jelly.snapTo(0f)
@@ -258,32 +297,37 @@ fun LiquidBottomTabs(
         } else if (!pressed && abs(position.targetValue - target) > 0.01f) {
             val myToken = ++glideToken
             val distanceTabs = abs(target - position.value)
+            val carryVelocity = position.velocity
             isGliding = true
             positionJob?.cancel()
             positionJob = scope.launch(start = CoroutineStart.UNDISPATCHED) {
                 try {
                     position.animateTo(
                         targetValue = target,
-                        animationSpec = spring(dampingRatio = 0.84f, stiffness = 210f)
+                        animationSpec = spring(dampingRatio = 0.72f, stiffness = 190f),
+                        initialVelocity = carryVelocity
                     )
                 } finally {
                     if (glideToken == myToken) isGliding = false
                 }
             }
             if (distanceTabs > 0.05f) {
-                val liftHoldMs = (110L + (distanceTabs * 25f).toLong()).coerceAtMost(195L)
+                val liftHoldMs = (140L + (distanceTabs * 45f).toLong()).coerceAtMost(280L)
                 pressJob?.cancel()
                 pressJob = scope.launch(start = CoroutineStart.UNDISPATCHED) {
-                    launch {
+                    val liftJob = launch {
                         press.animateTo(
                             targetValue = 1f,
-                            animationSpec = spring(dampingRatio = 0.86f, stiffness = 320f)
+                            animationSpec = spring(dampingRatio = 0.78f, stiffness = 260f),
+                            initialVelocity = press.velocity
                         )
                     }
-                    kotlinx.coroutines.delay(liftHoldMs)
+                    delay(liftHoldMs)
+                    liftJob.cancel()
                     press.animateTo(
                         targetValue = 0f,
-                        animationSpec = spring(dampingRatio = 0.88f, stiffness = 240f)
+                        animationSpec = spring(dampingRatio = 0.80f, stiffness = 180f),
+                        initialVelocity = press.velocity
                     )
                 }
             }
@@ -497,6 +541,7 @@ fun LiquidBottomTabs(
                                     if (abortedByCollapse) {
                                         glideToken++
                                         isGliding = false
+                                        jellyPhysics.velocity = 0f
                                         positionJob?.cancel()
                                         pressJob?.cancel()
                                         scope.launch(start = CoroutineStart.UNDISPATCHED) {
@@ -512,6 +557,7 @@ fun LiquidBottomTabs(
                                         }
                                         val targetPos = targetTabIndex.toFloat()
                                         val distanceTabs = abs(targetPos - position.value)
+                                        val carryVelocity = position.velocity
                                         val myToken = ++glideToken
 
                                         isGliding = distanceTabs > 0.02f
@@ -521,11 +567,12 @@ fun LiquidBottomTabs(
                                                 position.animateTo(
                                                     targetValue = targetPos,
                                                     animationSpec = if (isDragging) {
-                                                        spring(dampingRatio = 0.88f, stiffness = 360f)
+                                                        spring(dampingRatio = 0.76f, stiffness = 280f)
                                                     } else {
-                                                        // Silky, soft, fluid glide on tap (e.g. Beranda -> Tentang)
-                                                        spring(dampingRatio = 0.84f, stiffness = 210f)
-                                                    }
+                                                        // Fluid, soft liquid glide on quick tap (e.g. Beranda -> Tentang)
+                                                        spring(dampingRatio = 0.72f, stiffness = 190f)
+                                                    },
+                                                    initialVelocity = carryVelocity
                                                 )
                                             } finally {
                                                 if (glideToken == myToken) isGliding = false
@@ -535,24 +582,27 @@ fun LiquidBottomTabs(
                                         pressJob?.cancel()
                                         pressJob = scope.launch(start = CoroutineStart.UNDISPATCHED) {
                                             if (!isDragging && distanceTabs > 0.05f) {
-                                                // Smooth floating lens arc during tap glide instead of snapping flat
-                                                val liftHoldMs = (110L + (distanceTabs * 25f).toLong()).coerceAtMost(195L)
+                                                // Graceful floating lens arc synced to the glide curve
+                                                val liftHoldMs = (140L + (distanceTabs * 45f).toLong()).coerceAtMost(280L)
                                                 val liftJob = launch {
                                                     press.animateTo(
                                                         targetValue = 1f,
-                                                        animationSpec = spring(dampingRatio = 0.86f, stiffness = 320f)
+                                                        animationSpec = spring(dampingRatio = 0.78f, stiffness = 260f),
+                                                        initialVelocity = press.velocity
                                                     )
                                                 }
-                                                kotlinx.coroutines.delay(liftHoldMs)
+                                                delay(liftHoldMs)
                                                 liftJob.cancel()
                                                 press.animateTo(
                                                     targetValue = 0f,
-                                                    animationSpec = spring(dampingRatio = 0.88f, stiffness = 240f)
+                                                    animationSpec = spring(dampingRatio = 0.80f, stiffness = 180f),
+                                                    initialVelocity = press.velocity
                                                 )
                                             } else {
                                                 press.animateTo(
                                                     targetValue = 0f,
-                                                    animationSpec = spring(dampingRatio = 0.88f, stiffness = 320f)
+                                                    animationSpec = spring(dampingRatio = 0.80f, stiffness = 240f),
+                                                    initialVelocity = press.velocity
                                                 )
                                             }
                                         }
