@@ -1,9 +1,24 @@
+/*
+ * Adapted from AndroidLiquidGlass by Kyant0
+ * https://github.com/Kyant0/AndroidLiquidGlass (app/src/commonMain)
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
 package com.example.ui.components
 
-import android.graphics.RenderEffect
+import android.graphics.RenderEffect as AndroidRenderEffect
 import android.graphics.RuntimeShader
 import android.os.Build
-import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import androidx.compose.ui.geometry.CornerRadius
@@ -17,53 +32,221 @@ import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.asComposeRenderEffect
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.withTransform
 import com.example.ui.theme.GlassTokens
-
-internal val CapsuleEaseOut = CubicBezierEasing(0.22f, 1f, 0.36f, 1f)
-
-internal data class CapsuleMetrics(
-    val left: Float,
-    val top: Float,
-    val right: Float,
-    val bottom: Float,
-    val width: Float,
-    val height: Float,
-    val centerX: Float,
-    val centerY: Float,
-    val cornerRadius: Float
-)
+import kotlin.math.abs
 
 /**
- * Computes capsule bounds in track-local pixel coordinates from a single lift progress [0..1]
- * and exact finger-tracked center X. At lift = 1.0, capsule scales to 1.37x so it protrudes
- * smoothly above and below the floating navigation bar.
+ * Mutable, reusable capsule geometry container to eliminate per-frame allocations
+ * during high-frequency scrubbing and spring settling.
  */
-internal fun computeCapsuleMetrics(
-    centerX: Float,
+internal class CapsuleMetrics {
+    var left: Float = 0f
+    var top: Float = 0f
+    var right: Float = 0f
+    var bottom: Float = 0f
+    var width: Float = 1f
+    var height: Float = 1f
+    var centerX: Float = 0f
+    var centerY: Float = 0f
+    var cornerRadius: Float = 1f
+}
+
+/**
+ * Pre-allocated reusable brushes, strokes, and geometry helpers for the Liquid Glass bar & capsule.
+ * Note: NO unclipped RenderEffect blur is applied to the track pill so there is never a dark
+ * blurred rectangular box behind the navigation bar.
+ */
+internal class LiquidGlassDrawCache(
+    val isDark: Boolean,
+    val restBorderPx: Float,
+    val liftedBorderPx: Float,
+    val innerRimPx: Float,
+    val innerRimInsetPx: Float,
+    val trackBorderPx: Float
+) {
+    val metrics = CapsuleMetrics()
+    val baseClipPath = Path()
+    val activeClipPath = Path()
+
+    val restFillColor: Color = if (isDark) {
+        Color(0x3D8FA4CC)
+    } else {
+        Color(0x4DFFFFFF)
+    }
+
+    private var cachedTop: Float = Float.NaN
+    private var cachedBottom: Float = Float.NaN
+    private var cachedLiftedFillBrush: Brush? = null
+    private var cachedRimRestBrush: Brush? = null
+    private var cachedRimLiftedBrush: Brush? = null
+    private var cachedInnerFresnelBrush: Brush? = null
+    private var cachedInsetTop: Float = Float.NaN
+    private var cachedInsetBottom: Float = Float.NaN
+
+    // Unit-space radial highlights used strictly on filled roundRect (no Stroke distortion)
+    val leftMeniscusBrush: Brush = Brush.radialGradient(
+        colorStops = arrayOf(
+            0.0f to Color.White.copy(alpha = 0.22f),
+            0.55f to Color.White.copy(alpha = 0.06f),
+            1.0f to Color.Transparent
+        ),
+        center = Offset(0.14f, 0.5f),
+        radius = 0.42f
+    )
+
+    val rightMeniscusBrush: Brush = Brush.radialGradient(
+        colorStops = arrayOf(
+            0.0f to Color.White.copy(alpha = 0.22f),
+            0.55f to Color.White.copy(alpha = 0.06f),
+            1.0f to Color.Transparent
+        ),
+        center = Offset(0.86f, 0.5f),
+        radius = 0.42f
+    )
+
+    val restBorderStroke = Stroke(width = restBorderPx)
+    val liftedBorderStroke = Stroke(width = liftedBorderPx)
+    val innerRimStroke = Stroke(width = innerRimPx)
+    val trackBorderStroke = Stroke(width = trackBorderPx)
+    val hairlineColor = Color(0x241A2B52)
+    val shadowColor = if (isDark) Color(0x30000000) else Color(0x1C0E1B3A)
+    val trackBrightenBase = Color.White
+
+    private fun ensureVerticalBrushes(top: Float, bottom: Float) {
+        if (cachedLiftedFillBrush != null &&
+            abs(top - cachedTop) < 1.5f &&
+            abs(bottom - cachedBottom) < 1.5f
+        ) {
+            return
+        }
+        cachedTop = top
+        cachedBottom = bottom
+        cachedLiftedFillBrush = Brush.verticalGradient(
+            colorStops = arrayOf(
+                0.0f to Color.White.copy(alpha = if (isDark) 0.16f else 0.28f),
+                0.28f to Color.White.copy(alpha = if (isDark) 0.04f else 0.09f),
+                0.72f to Color.White.copy(alpha = if (isDark) 0.02f else 0.05f),
+                1.0f to Color.White.copy(alpha = if (isDark) 0.12f else 0.22f)
+            ),
+            startY = top,
+            endY = bottom
+        )
+        cachedRimRestBrush = Brush.verticalGradient(
+            colorStops = arrayOf(
+                0.0f to Color.White.copy(alpha = if (isDark) 0.44f else 0.72f),
+                0.48f to Color.White.copy(alpha = if (isDark) 0.14f else 0.26f),
+                1.0f to Color.White.copy(alpha = if (isDark) 0.30f else 0.56f)
+            ),
+            startY = top,
+            endY = bottom
+        )
+        cachedRimLiftedBrush = Brush.verticalGradient(
+            colorStops = arrayOf(
+                0.0f to Color.White.copy(alpha = if (isDark) 0.96f else 1.0f),
+                0.48f to Color.White.copy(alpha = if (isDark) 0.38f else 0.54f),
+                1.0f to Color.White.copy(alpha = if (isDark) 0.88f else 0.96f)
+            ),
+            startY = top,
+            endY = bottom
+        )
+    }
+
+    fun liftedFillBrush(top: Float, bottom: Float): Brush {
+        ensureVerticalBrushes(top, bottom)
+        return cachedLiftedFillBrush!!
+    }
+
+    fun rimRestBrush(top: Float, bottom: Float): Brush {
+        ensureVerticalBrushes(top, bottom)
+        return cachedRimRestBrush!!
+    }
+
+    fun rimLiftedBrush(top: Float, bottom: Float): Brush {
+        ensureVerticalBrushes(top, bottom)
+        return cachedRimLiftedBrush!!
+    }
+
+    fun innerFresnelBrush(top: Float, bottom: Float): Brush {
+        if (cachedInnerFresnelBrush == null ||
+            abs(top - cachedInsetTop) >= 1.5f ||
+            abs(bottom - cachedInsetBottom) >= 1.5f
+        ) {
+            cachedInsetTop = top
+            cachedInsetBottom = bottom
+            cachedInnerFresnelBrush = Brush.verticalGradient(
+                colorStops = arrayOf(
+                    0.0f to Color.White.copy(alpha = 0.52f),
+                    0.35f to Color.Transparent,
+                    0.65f to Color.Transparent,
+                    1.0f to Color.White.copy(alpha = 0.34f)
+                ),
+                startY = top,
+                endY = bottom
+            )
+        }
+        return cachedInnerFresnelBrush!!
+    }
+}
+
+@Composable
+internal fun rememberLiquidGlassDrawCache(
+    isDark: Boolean,
+    restBorderPx: Float,
+    liftedBorderPx: Float,
+    innerRimPx: Float,
+    innerRimInsetPx: Float,
+    trackBorderPx: Float
+): LiquidGlassDrawCache = remember(isDark, restBorderPx, liftedBorderPx, innerRimPx, innerRimInsetPx, trackBorderPx) {
+    LiquidGlassDrawCache(
+        isDark = isDark,
+        restBorderPx = restBorderPx,
+        liftedBorderPx = liftedBorderPx,
+        innerRimPx = innerRimPx,
+        innerRimInsetPx = innerRimInsetPx,
+        trackBorderPx = trackBorderPx
+    )
+}
+
+/**
+ * Updates [out] in place with the exact transformed capsule bounds matching:
+ *   val lift = lerp(1f, 78f / 56f, press.value)
+ *   translationX = position.value * tabWidthPx
+ *   scaleX = lift * (1f - jelly.value)
+ *   scaleY = lift * (1f + jelly.value)
+ *
+ * No extra lift multipliers or old deformation scales are applied.
+ */
+internal fun writeCapsuleMetricsFromJelly(
+    out: CapsuleMetrics,
+    positionTab: Float,
     trackHeightPx: Float,
     tabWidthPx: Float,
     restInsetPx: Float,
-    lift: Float
-): CapsuleMetrics {
-    val clampedLift = lift.coerceIn(0f, 1f)
+    pressValue: Float,
+    jellyValue: Float
+) {
     val restWidth = (tabWidthPx - restInsetPx).coerceAtLeast(1f)
-    val scale = 1f + 0.37f * clampedLift
-    val width = restWidth * scale
-    val height = trackHeightPx * scale
-    val centerY = trackHeightPx / 2f
-    val left = centerX - width / 2f
-    val top = centerY - height / 2f
-    return CapsuleMetrics(
-        left = left,
-        top = top,
-        right = left + width,
-        bottom = top + height,
-        width = width,
-        height = height,
-        centerX = centerX,
-        centerY = centerY,
-        cornerRadius = height / 2f
-    )
+    val lift = 1f + (78f / 56f - 1f) * pressValue.coerceIn(0f, 1f)
+    val sx = (lift * (1f - jellyValue)).coerceAtLeast(0.1f)
+    val sy = (lift * (1f + jellyValue)).coerceAtLeast(0.1f)
+
+    val centerX = tabWidthPx * 0.5f + positionTab * tabWidthPx
+    val centerY = trackHeightPx * 0.5f
+    val width = (restWidth * sx).coerceAtLeast(1f)
+    val height = (trackHeightPx * sy).coerceAtLeast(1f)
+    val left = centerX - width * 0.5f
+    val top = centerY - height * 0.5f
+
+    out.left = left
+    out.top = top
+    out.right = left + width
+    out.bottom = top + height
+    out.width = width
+    out.height = height
+    out.centerX = centerX
+    out.centerY = centerY
+    out.cornerRadius = height * 0.5f
 }
 
 internal fun writeCapsulePath(path: Path, m: CapsuleMetrics) {
@@ -77,179 +260,135 @@ internal fun writeCapsulePath(path: Path, m: CapsuleMetrics) {
 }
 
 /**
- * Draws the translucent capsule body behind the active icon/label layer.
- * Transitions seamlessly from a dim resting oval to a clearer lifted liquid-glass lens.
+ * Draws the translucent capsule body inside its own graphicsLayer-transformed bounds
+ * (no internal scaling or translation — all motion comes from the capsule's graphicsLayer).
  */
-internal fun DrawScope.drawLiquidGlassCapsuleFill(
-    m: CapsuleMetrics,
-    lift: Float,
-    alpha: Float,
-    tokens: GlassTokens,
-    shadowColor: Color
+internal fun DrawScope.drawCapsuleFillLocal(
+    cache: LiquidGlassDrawCache,
+    pressProgress: Float,
+    alpha: Float
 ) {
     if (alpha <= 0.005f) return
-    val corner = CornerRadius(m.cornerRadius, m.cornerRadius)
-    val topLeft = Offset(m.left, m.top)
-    val rectSize = Size(m.width, m.height)
+    val corner = CornerRadius(size.height * 0.5f, size.height * 0.5f)
+    val lift = pressProgress.coerceIn(0f, 1f)
 
-    // Subtle lift shadow so the floating glass capsule detaches cleanly from the bar
-    if (lift > 0.02f) {
-        val shadowLift = 4f * lift
-        drawRoundRect(
-            color = shadowColor.copy(alpha = shadowColor.alpha * (0.55f * lift) * alpha),
-            topLeft = Offset(m.left, m.top + shadowLift),
-            size = rectSize,
-            cornerRadius = corner
-        )
-    }
-
-    // Resting dim translucent pill fill fading into a clearer crystal glass tint when lifted
     val restAlpha = (1f - lift).coerceIn(0f, 1f) * alpha
     if (restAlpha > 0.01f) {
-        val restBase = if (tokens.isDark) {
-            Color(0xFF8FA4CC).copy(alpha = 0.24f * restAlpha)
-        } else {
-            Color(0xFFFFFFFF).copy(alpha = 0.30f * restAlpha)
-        }
         drawRoundRect(
-            color = restBase,
-            topLeft = topLeft,
-            size = rectSize,
+            color = cache.restFillColor.copy(alpha = cache.restFillColor.alpha * restAlpha),
+            topLeft = Offset.Zero,
+            size = size,
             cornerRadius = corner
         )
     }
 
-    val liftedAlpha = lift.coerceIn(0f, 1f) * alpha
+    val liftedAlpha = lift * alpha
     if (liftedAlpha > 0.01f) {
-        val glassBrush = Brush.verticalGradient(
-            colorStops = arrayOf(
-                0.0f to Color.White.copy(alpha = (if (tokens.isDark) 0.14f else 0.26f) * liftedAlpha),
-                0.28f to Color.White.copy(alpha = (if (tokens.isDark) 0.03f else 0.08f) * liftedAlpha),
-                0.72f to Color.White.copy(alpha = (if (tokens.isDark) 0.02f else 0.05f) * liftedAlpha),
-                1.0f to Color.White.copy(alpha = (if (tokens.isDark) 0.10f else 0.20f) * liftedAlpha)
-            ),
-            startY = m.top,
-            endY = m.bottom
-        )
         drawRoundRect(
-            brush = glassBrush,
-            topLeft = topLeft,
-            size = rectSize,
-            cornerRadius = corner
+            brush = cache.liftedFillBrush(0f, size.height),
+            topLeft = Offset.Zero,
+            size = size,
+            cornerRadius = corner,
+            alpha = liftedAlpha
         )
     }
 }
 
 /**
- * Draws the crisp specular rim, inner Fresnel bevel, and subtle edge refraction sheen
- * on top of the active layer so the capsule reads like lifted liquid glass on all APIs.
+ * Draws the crisp specular rim, inner Fresnel bevel, and subtle edge meniscus highlights
+ * on top of the active white layer with pixel-accurate uniform strokes.
  */
 internal fun DrawScope.drawLiquidGlassCapsuleRim(
+    cache: LiquidGlassDrawCache,
     m: CapsuleMetrics,
-    lift: Float,
+    pressProgress: Float,
     alpha: Float,
-    tokens: GlassTokens,
-    restBorderPx: Float,
-    liftedBorderPx: Float,
-    innerRimPx: Float,
-    innerRimInsetPx: Float
+    tokens: GlassTokens
 ) {
     if (alpha <= 0.005f) return
+    val lift = pressProgress.coerceIn(0f, 1f)
 
-    // Soft side meniscus refraction highlight along the curved left & right caps when lifted
     if (lift > 0.04f) {
         val edgeAlpha = lift * alpha
-        val capR = m.height * 0.42f
-        val leftGlow = Brush.radialGradient(
-            colorStops = arrayOf(
-                0.0f to Color.White.copy(alpha = 0.20f * edgeAlpha),
-                0.55f to Color.White.copy(alpha = 0.05f * edgeAlpha),
-                1.0f to Color.Transparent
-            ),
-            center = Offset(m.left + capR * 0.28f, m.centerY),
-            radius = capR
-        )
-        val rightGlow = Brush.radialGradient(
-            colorStops = arrayOf(
-                0.0f to Color.White.copy(alpha = 0.20f * edgeAlpha),
-                0.55f to Color.White.copy(alpha = 0.05f * edgeAlpha),
-                1.0f to Color.Transparent
-            ),
-            center = Offset(m.right - capR * 0.28f, m.centerY),
-            radius = capR
-        )
-        val corner = CornerRadius(m.cornerRadius, m.cornerRadius)
-        drawRoundRect(
-            brush = leftGlow,
-            topLeft = Offset(m.left, m.top),
-            size = Size(m.width, m.height),
-            cornerRadius = corner
-        )
-        drawRoundRect(
-            brush = rightGlow,
-            topLeft = Offset(m.left, m.top),
-            size = Size(m.width, m.height),
-            cornerRadius = corner
-        )
+        val crx = (m.cornerRadius / m.width.coerceAtLeast(1f)).coerceAtMost(0.5f)
+        withTransform({
+            translate(left = m.left, top = m.top)
+            scale(scaleX = m.width, scaleY = m.height, pivot = Offset.Zero)
+        }) {
+            val unitCorner = CornerRadius(crx, 0.5f)
+            drawRoundRect(
+                brush = cache.leftMeniscusBrush,
+                topLeft = Offset.Zero,
+                size = Size(1f, 1f),
+                cornerRadius = unitCorner,
+                alpha = edgeAlpha
+            )
+            drawRoundRect(
+                brush = cache.rightMeniscusBrush,
+                topLeft = Offset.Zero,
+                size = Size(1f, 1f),
+                cornerRadius = unitCorner,
+                alpha = edgeAlpha
+            )
+        }
     }
 
-    // Subtle dark hairline outside the bright glass edge in light mode for crisp separation
     if (!tokens.isDark && lift > 0.04f) {
-        val hairlineStroke = Stroke(width = innerRimPx)
         drawRoundRect(
-            color = Color(0xFF1A2B52).copy(alpha = 0.14f * lift * alpha),
+            color = cache.hairlineColor.copy(alpha = cache.hairlineColor.alpha * lift * alpha),
             topLeft = Offset(m.left, m.top),
             size = Size(m.width, m.height),
             cornerRadius = CornerRadius(m.cornerRadius, m.cornerRadius),
-            style = hairlineStroke
+            style = cache.innerRimStroke
         )
     }
 
-    // Primary specular glass border (dimmer at rest, bright crisp rim when lifted)
-    val strokeWidth = restBorderPx + (liftedBorderPx - restBorderPx) * lift
-    val topAlpha = (if (tokens.isDark) 0.42f + 0.56f * lift else 0.72f + 0.28f * lift) * alpha
-    val midAlpha = (if (tokens.isDark) 0.12f + 0.26f * lift else 0.25f + 0.28f * lift) * alpha
-    val bottomAlpha = (if (tokens.isDark) 0.30f + 0.58f * lift else 0.55f + 0.42f * lift) * alpha
-    val borderBrush = Brush.verticalGradient(
-        colorStops = arrayOf(
-            0.0f to Color.White.copy(alpha = topAlpha),
-            0.48f to Color.White.copy(alpha = midAlpha),
-            1.0f to Color.White.copy(alpha = bottomAlpha)
-        ),
-        startY = m.top,
-        endY = m.bottom
-    )
-    val halfStroke = strokeWidth / 2f
-    val borderCorner = (m.cornerRadius - halfStroke).coerceAtLeast(1f)
-    drawRoundRect(
-        brush = borderBrush,
-        topLeft = Offset(m.left + halfStroke, m.top + halfStroke),
-        size = Size((m.width - strokeWidth).coerceAtLeast(1f), (m.height - strokeWidth).coerceAtLeast(1f)),
-        cornerRadius = CornerRadius(borderCorner, borderCorner),
-        style = Stroke(width = strokeWidth)
-    )
+    val restStrokeAlpha = (1f - lift * 0.65f).coerceIn(0f, 1f) * alpha
+    if (restStrokeAlpha > 0.01f) {
+        val halfRest = cache.restBorderPx * 0.5f
+        val drawW = (m.width - cache.restBorderPx).coerceAtLeast(1f)
+        val drawH = (m.height - cache.restBorderPx).coerceAtLeast(1f)
+        val cr = (m.cornerRadius - halfRest).coerceAtLeast(1f)
+        drawRoundRect(
+            brush = cache.rimRestBrush(m.top, m.bottom),
+            topLeft = Offset(m.left + halfRest, m.top + halfRest),
+            size = Size(drawW, drawH),
+            cornerRadius = CornerRadius(cr, cr),
+            alpha = restStrokeAlpha,
+            style = cache.restBorderStroke
+        )
+    }
 
-    // Secondary inner Fresnel highlight ring when lifted
+    val liftedStrokeAlpha = lift * alpha
+    if (liftedStrokeAlpha > 0.01f) {
+        val halfLift = cache.liftedBorderPx * 0.5f
+        val drawW = (m.width - cache.liftedBorderPx).coerceAtLeast(1f)
+        val drawH = (m.height - cache.liftedBorderPx).coerceAtLeast(1f)
+        val cr = (m.cornerRadius - halfLift).coerceAtLeast(1f)
+        drawRoundRect(
+            brush = cache.rimLiftedBrush(m.top, m.bottom),
+            topLeft = Offset(m.left + halfLift, m.top + halfLift),
+            size = Size(drawW, drawH),
+            cornerRadius = CornerRadius(cr, cr),
+            alpha = liftedStrokeAlpha,
+            style = cache.liftedBorderStroke
+        )
+    }
+
     if (lift > 0.05f) {
-        val inset = innerRimInsetPx
+        val inset = cache.innerRimInsetPx
+        val inTop = m.top + inset
+        val inBottom = m.bottom - inset
         val inW = (m.width - inset * 2f).coerceAtLeast(1f)
         val inH = (m.height - inset * 2f).coerceAtLeast(1f)
-        val innerBrush = Brush.verticalGradient(
-            colorStops = arrayOf(
-                0.0f to Color.White.copy(alpha = 0.52f * lift * alpha),
-                0.35f to Color.Transparent,
-                0.65f to Color.Transparent,
-                1.0f to Color.White.copy(alpha = 0.32f * lift * alpha)
-            ),
-            startY = m.top + inset,
-            endY = m.bottom - inset
-        )
+        val inCr = (inH * 0.5f).coerceAtLeast(1f)
         drawRoundRect(
-            brush = innerBrush,
-            topLeft = Offset(m.left + inset, m.top + inset),
+            brush = cache.innerFresnelBrush(inTop, inBottom),
+            topLeft = Offset(m.left + inset, inTop),
             size = Size(inW, inH),
-            cornerRadius = CornerRadius((inH / 2f).coerceAtLeast(1f), (inH / 2f).coerceAtLeast(1f)),
-            style = Stroke(width = innerRimPx)
+            cornerRadius = CornerRadius(inCr, inCr),
+            alpha = lift * alpha,
+            style = cache.innerRimStroke
         )
     }
 }
@@ -282,8 +421,9 @@ private const val LIQUID_CAPSULE_REFRACTION_AGSL = """
 """
 
 /**
- * Optional API 33+ AGSL edge-refraction effect holder. Safely falls back to null on older
- * devices or if shader compilation fails, leaving the bright specular glass rim active.
+ * Optical lens effect holder:
+ * - Android 13+ (API 33+): AGSL edge refraction compiled ONCE and reused.
+ * - Below Android 13 (API < 33): ALWAYS returns null (no refraction, zero shader allocation).
  */
 internal class CapsuleRefractionEffect {
     private val shader: Any? = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
@@ -292,22 +432,57 @@ internal class CapsuleRefractionEffect {
         null
     }
 
+    private var cachedEffect: androidx.compose.ui.graphics.RenderEffect? = null
+    private var lastCx = Float.NaN
+    private var lastCy = Float.NaN
+    private var lastHalfW = Float.NaN
+    private var lastHalfH = Float.NaN
+    private var lastStrength = Float.NaN
+
     fun build(
         metrics: CapsuleMetrics,
-        lift: Float,
-        maxStrengthPx: Float
+        pressProgress: Float,
+        maxStrengthPx: Float,
+        enableBlur: Boolean
     ): androidx.compose.ui.graphics.RenderEffect? {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) return null
-        if (lift <= 0.06f) return null
+        if (!enableBlur || pressProgress <= 0.06f) return null
         val runtimeShader = shader as? RuntimeShader ?: return null
-        return runCatching {
-            runtimeShader.setFloatUniform("center", metrics.centerX, metrics.centerY)
-            runtimeShader.setFloatUniform("halfSize", metrics.width / 2f, metrics.height / 2f)
+
+        val cx = metrics.centerX
+        val cy = metrics.centerY
+        val hw = metrics.width * 0.5f
+        val hh = metrics.height * 0.5f
+        val strength = maxStrengthPx * pressProgress
+
+        if (cachedEffect != null &&
+            abs(cx - lastCx) < 0.25f &&
+            abs(cy - lastCy) < 0.25f &&
+            abs(hw - lastHalfW) < 0.25f &&
+            abs(hh - lastHalfH) < 0.25f &&
+            abs(strength - lastStrength) < 0.1f
+        ) {
+            return cachedEffect
+        }
+
+        val created = runCatching {
+            runtimeShader.setFloatUniform("center", cx, cy)
+            runtimeShader.setFloatUniform("halfSize", hw, hh)
             runtimeShader.setFloatUniform("cornerRadius", metrics.cornerRadius)
-            runtimeShader.setFloatUniform("strength", maxStrengthPx * lift)
+            runtimeShader.setFloatUniform("strength", strength)
             runtimeShader.setFloatUniform("bezelWidth", (metrics.height * 0.30f).coerceAtLeast(10f))
-            RenderEffect.createRuntimeShaderEffect(runtimeShader, "content").asComposeRenderEffect()
+            AndroidRenderEffect.createRuntimeShaderEffect(runtimeShader, "content").asComposeRenderEffect()
         }.getOrNull()
+
+        if (created != null) {
+            cachedEffect = created
+            lastCx = cx
+            lastCy = cy
+            lastHalfW = hw
+            lastHalfH = hh
+            lastStrength = strength
+        }
+        return created
     }
 }
 

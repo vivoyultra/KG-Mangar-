@@ -46,6 +46,7 @@ import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -307,6 +308,7 @@ private fun KgManagerRoot(
                         )
                     }
 
+                    val tabStateHolder = rememberSaveableStateHolder()
                     Box(
                         modifier = Modifier
                             .weight(1f)
@@ -339,7 +341,7 @@ private fun KgManagerRoot(
                             }
                         } else {
                             val crossfadeMs = if (prefs.motionLevel == AppMotionLevel.OFF) 0 else 100
-                            // 100ms crossfade triggered after the Liquid Glass capsule lands
+                            // Preserves each tab's scroll/UI state across switches; never recomposes while capsule is dragged
                             AnimatedContent(
                                 targetState = currentTab,
                                 transitionSpec = {
@@ -348,25 +350,27 @@ private fun KgManagerRoot(
                                 },
                                 label = "tab_transition"
                             ) { tab ->
-                                when (tab) {
-                                    NavTab.HOME -> HomeTabHost(
-                                        vm = vm,
-                                        onOpenSafPicker = launchSafPicker
-                                    )
-                                    NavTab.FILES -> FilesTabHost(
-                                        vm = vm,
-                                        requestAllFilesAccess = requestAllFilesAccess,
-                                        onPickSafFolder = launchSafPicker
-                                    )
-                                    NavTab.SETTINGS -> SettingsTabHost(
-                                        vm = vm,
-                                        effectiveDarkMode = effectiveDarkMode,
-                                        requestAllFilesAccess = requestAllFilesAccess
-                                    )
-                                    NavTab.ABOUT -> AboutTabHost(
-                                        activity = activity,
-                                        vm = vm
-                                    )
+                                tabStateHolder.SaveableStateProvider(key = tab) {
+                                    when (tab) {
+                                        NavTab.HOME -> HomeTabHost(
+                                            vm = vm,
+                                            onOpenSafPicker = launchSafPicker
+                                        )
+                                        NavTab.FILES -> FilesTabHost(
+                                            vm = vm,
+                                            requestAllFilesAccess = requestAllFilesAccess,
+                                            onPickSafFolder = launchSafPicker
+                                        )
+                                        NavTab.SETTINGS -> SettingsTabHost(
+                                            vm = vm,
+                                            effectiveDarkMode = effectiveDarkMode,
+                                            requestAllFilesAccess = requestAllFilesAccess
+                                        )
+                                        NavTab.ABOUT -> AboutTabHost(
+                                            activity = activity,
+                                            vm = vm
+                                        )
+                                    }
                                 }
                             }
                         }

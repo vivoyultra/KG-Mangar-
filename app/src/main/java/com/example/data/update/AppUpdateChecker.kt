@@ -64,6 +64,8 @@ sealed interface ApkDownloadResult {
  */
 object AppUpdateChecker {
 
+    const val DEFAULT_GITHUB_REPO_URL = "https://github.com/vivoyultra/KG-Mangar-"
+
     private const val CONNECT_TIMEOUT_MS = 10_000
     private const val READ_TIMEOUT_MS = 15_000
     private const val MAX_REDIRECTS = 5
@@ -143,6 +145,8 @@ object AppUpdateChecker {
                 currentVersionCode = currentVersionCode
             )
             UpdateCheckResult.Success(parsed)
+        } catch (e: CancellationException) {
+            throw e
         } catch (_: org.json.JSONException) {
             UpdateCheckResult.Error("Format respons bukan JSON pembaruan yang valid.")
         } catch (_: java.net.UnknownHostException) {

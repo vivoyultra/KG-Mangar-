@@ -1463,38 +1463,41 @@ class KgManagerViewModel(application: Application) : AndroidViewModel(applicatio
         }
 
         viewModelScope.launch {
-            val result = appReleaseRepo.fetchLatestRelease(
-                currentVersionName = BuildConfig.VERSION_NAME,
-                currentVersionCode = BuildConfig.VERSION_CODE
-            )
-            result.onSuccess { release ->
-                when {
-                    release != null && release.isNewer -> {
-                        _updateState.value = _updateState.value.copy(
-                            isChecking = false,
-                            isUpToDate = false,
-                            isError = false,
-                            availableRelease = release,
-                            downloadedApk = null,
-                            showUpdateDialog = true,
-                            statusMessage = "Tersedia versi baru v${release.versionName}!"
-                        )
-                    }
-                    !isAutoCheck -> {
-                        _updateState.value = _updateState.value.copy(
-                            isChecking = false,
-                            isUpToDate = true,
-                            isError = false,
-                            availableRelease = release,
-                            downloadedApk = null,
-                            showUpdateDialog = false,
-                            statusMessage = "Sudah versi terbaru (v${BuildConfig.VERSION_NAME})"
-                        )
-                        _messages.tryEmit("KG Manager sudah versi terbaru")
-                    }
-                    else -> {
-                        // Silent on startup when already up-to-date or no release published yet
-                        if (release != null) {
+            when (
+                val result = AppUpdateChecker.checkForUpdate(
+                    rawSourceUrl = AppUpdateChecker.DEFAULT_GITHUB_REPO_URL,
+                    currentVersionName = BuildConfig.VERSION_NAME,
+                    currentVersionCode = BuildConfig.VERSION_CODE
+                )
+            ) {
+                is UpdateCheckResult.Success -> {
+                    val release = result.release
+                    when {
+                        release.isNewer -> {
+                            _updateState.value = _updateState.value.copy(
+                                isChecking = false,
+                                isUpToDate = false,
+                                isError = false,
+                                availableRelease = release,
+                                downloadedApk = null,
+                                showUpdateDialog = true,
+                                statusMessage = "Tersedia versi baru v${release.versionName}!"
+                            )
+                        }
+                        !isAutoCheck -> {
+                            _updateState.value = _updateState.value.copy(
+                                isChecking = false,
+                                isUpToDate = true,
+                                isError = false,
+                                availableRelease = release,
+                                downloadedApk = null,
+                                showUpdateDialog = false,
+                                statusMessage = "Sudah versi terbaru (v${BuildConfig.VERSION_NAME})"
+                            )
+                            _messages.tryEmit("KG Manager sudah versi terbaru")
+                        }
+                        else -> {
+                            // Silent on startup when already up-to-date
                             _updateState.value = _updateState.value.copy(
                                 availableRelease = release,
                                 isUpToDate = true
@@ -1502,22 +1505,15 @@ class KgManagerViewModel(application: Application) : AndroidViewModel(applicatio
                         }
                     }
                 }
-            }.onFailure { e ->
-                if (!isAutoCheck) {
-                    val detail = e.localizedMessage?.takeIf { it.isNotBlank() }
-                        ?: e.message?.takeIf { it.isNotBlank() }
-                        ?: e.javaClass.simpleName
-                    val codePrefix = if (e is com.google.firebase.firestore.FirebaseFirestoreException) {
-                        "[${e.code}] "
-                    } else {
-                        ""
+                is UpdateCheckResult.Error -> {
+                    if (!isAutoCheck) {
+                        _updateState.value = _updateState.value.copy(
+                            isChecking = false,
+                            isUpToDate = false,
+                            isError = true,
+                            statusMessage = "Gagal memeriksa pembaruan: ${result.message}"
+                        )
                     }
-                    _updateState.value = _updateState.value.copy(
-                        isChecking = false,
-                        isUpToDate = false,
-                        isError = true,
-                        statusMessage = "Gagal memeriksa pembaruan: $codePrefix$detail"
-                    )
                 }
             }
         }
