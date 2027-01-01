@@ -7,6 +7,7 @@ import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.auth.FirebaseUser
 import com.google.firebase.firestore.FieldValue
 import com.google.firebase.firestore.FirebaseFirestore
+import com.google.firebase.firestore.FirebaseFirestoreException
 import com.google.firebase.firestore.Source
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.tasks.await
@@ -38,8 +39,23 @@ class AppReleaseRepository(private val context: Context) {
         return try {
             val snapshot = try {
                 releaseDoc.get(Source.SERVER).await()
-            } catch (_: Exception) {
-                releaseDoc.get(Source.CACHE).await()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (serverError: FirebaseFirestoreException) {
+                if (serverError.code == FirebaseFirestoreException.Code.UNAVAILABLE ||
+                    serverError.code == FirebaseFirestoreException.Code.DEADLINE_EXCEEDED
+                ) {
+                    val cached = try {
+                        releaseDoc.get(Source.CACHE).await()
+                    } catch (ce: CancellationException) {
+                        throw ce
+                    } catch (_: Exception) {
+                        null
+                    }
+                    cached ?: throw serverError
+                } else {
+                    throw serverError
+                }
             }
             if (!snapshot.exists()) {
                 return Result.success(null)
@@ -75,8 +91,11 @@ class AppReleaseRepository(private val context: Context) {
             )
         } catch (e: CancellationException) {
             throw e
+        } catch (e: FirebaseFirestoreException) {
+            Log.w("AppReleaseRepo", "fetchLatestRelease failed (${e.code}): ${e.message}")
+            Result.failure(e)
         } catch (e: Exception) {
-            Log.e("AppReleaseRepo", "fetchLatestRelease failed: ${e.message}")
+            Log.w("AppReleaseRepo", "fetchLatestRelease failed: ${e.message}")
             Result.failure(e)
         }
     }
