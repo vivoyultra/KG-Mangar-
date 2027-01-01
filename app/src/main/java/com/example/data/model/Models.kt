@@ -102,8 +102,8 @@ enum class AppFontStyle(val key: String, val label: String, val subtitle: String
 }
 
 enum class AppMotionLevel(val key: String, val label: String, val subtitle: String) {
-    LUXURY("luxury", "Mewah", "GSAP Power & Expo penuh dengan scroll reveal"),
-    SMOOTH("smooth", "Halus", "Lebih ringkas, cepat, dan hemat baterai"),
+    LUXURY("luxury", "Mewah", "Cascading slide-up & fade-in halus 400ms"),
+    SMOOTH("smooth", "Halus", "Cascading lebih ringkas dan hemat baterai"),
     OFF("off", "Mati", "Perpindahan instan tanpa animasi");
 
     companion object {
@@ -198,6 +198,16 @@ data class ServerStatus(
     val shortAddress: String get() = "$hostIp:$port"
 }
 
+enum class VaultLockType(val key: String, val label: String) {
+    PIN("pin", "PIN"),
+    PATTERN("pattern", "Pola");
+
+    companion object {
+        fun fromKey(key: String?): VaultLockType =
+            entries.firstOrNull { it.key == key } ?: PIN
+    }
+}
+
 @Immutable
 data class AppPreferences(
     val themeMode: AppThemeMode = AppThemeMode.SYSTEM,
@@ -214,10 +224,23 @@ data class AppPreferences(
     val serverPort: Int = 8080,
     val pinHash: String = "",
     val pinSalt: String = "",
+    val patternHash: String = "",
+    val patternSalt: String = "",
+    val vaultLockType: VaultLockType = VaultLockType.PIN,
+    val vaultBiometricEnabled: Boolean = false,
     val updateSourceUrl: String = "",
     val autoBackupEnabled: Boolean = true
 ) {
     val isPinConfigured: Boolean get() = pinHash.isNotEmpty() && pinSalt.isNotEmpty()
+    val isPatternConfigured: Boolean get() = patternHash.isNotEmpty() && patternSalt.isNotEmpty()
+    val isVaultLockConfigured: Boolean get() = isPinConfigured || isPatternConfigured
+    val activeVaultLockType: VaultLockType
+        get() = when {
+            vaultLockType == VaultLockType.PATTERN && isPatternConfigured -> VaultLockType.PATTERN
+            isPinConfigured -> VaultLockType.PIN
+            isPatternConfigured -> VaultLockType.PATTERN
+            else -> vaultLockType
+        }
 }
 
 @Immutable

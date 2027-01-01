@@ -2,6 +2,7 @@ package com.example.ui.theme
 
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.CubicBezierEasing
+import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
@@ -22,39 +23,51 @@ import com.example.data.model.AppMotionLevel
 import kotlinx.coroutines.delay
 
 /**
- * Unified GSAP-inspired Power & Expo motion system for KG Manager.
- * All screens, headings, cards, scroll items, and popup dialogs share one
- * fast, silky tempo executed purely inside GPU graphicsLayer { }.
+ * Soft, GPU-accelerated Staggered / Cascading animation system for KG Manager.
+ * Every heading, category tile, card, button, icon, image, and list item floats
+ * upward (slide up + fade in) sequentially with a 40–60ms stagger and smooth
+ * CubicBezierEasing(0.22f, 1f, 0.36f, 1f) over 350–450ms for consistent 60fps.
  */
 object KgMotion {
+    val CascadeOut = CubicBezierEasing(0.22f, 1f, 0.36f, 1f)
+    val NaturalOut = FastOutSlowInEasing
     val Power2Out = CubicBezierEasing(0.25f, 0.46f, 0.45f, 0.94f)
     val Power3Out = CubicBezierEasing(0.215f, 0.61f, 0.355f, 1.0f)
-    val Power4Out = CubicBezierEasing(0.165f, 0.84f, 0.44f, 1.0f)
-    val ExpoOut = CubicBezierEasing(0.16f, 1.0f, 0.3f, 1.0f)
+    val Power4Out = CascadeOut
+    val ExpoOut = CascadeOut
     val ExpoIn = CubicBezierEasing(0.7f, 0.0f, 0.84f, 0.0f)
     val ExpoInOut = CubicBezierEasing(0.87f, 0.0f, 0.13f, 1.0f)
 
-    // Unified fast & silky base durations (in ms for LUXURY mode)
-    const val REVEAL_MS = 280
-    const val SCROLL_MS = 230
-    const val TEXT_MS = 240
-    const val POPUP_MS = 220
+    // Unified cascading durations (350ms–450ms) and stagger (40ms–60ms)
+    const val REVEAL_MS = 400
+    const val SCROLL_MS = 380
+    const val TEXT_MS = 360
+    const val POPUP_MS = 380
+    const val STAGGER_MS = 48L
+    const val SCROLL_STAGGER_MS = 45L
+    const val TEXT_STAGGER_MS = 42L
 
-    fun durationFor(level: AppMotionLevel, luxuryMs: Int): Int = when (level) {
-        AppMotionLevel.LUXURY -> luxuryMs.coerceAtMost(320)
-        AppMotionLevel.SMOOTH -> (luxuryMs * 0.64f).toInt().coerceIn(90, 210)
+    fun durationFor(level: AppMotionLevel, baseMs: Int): Int = when (level) {
+        AppMotionLevel.LUXURY -> baseMs.coerceIn(350, 450)
+        AppMotionLevel.SMOOTH -> (baseMs * 0.86f).toInt().coerceIn(280, 360)
+        AppMotionLevel.OFF -> 0
+    }
+
+    fun exitDurationFor(level: AppMotionLevel, baseMs: Int): Int = when (level) {
+        AppMotionLevel.LUXURY -> baseMs.coerceIn(160, 260)
+        AppMotionLevel.SMOOTH -> (baseMs * 0.78f).toInt().coerceIn(120, 200)
         AppMotionLevel.OFF -> 0
     }
 
     fun staggerFor(level: AppMotionLevel, baseStaggerMs: Long): Long = when (level) {
-        AppMotionLevel.LUXURY -> baseStaggerMs.coerceAtMost(22L)
-        AppMotionLevel.SMOOTH -> (baseStaggerMs * 0.5f).toLong().coerceIn(6L, 12L)
+        AppMotionLevel.LUXURY -> baseStaggerMs.coerceIn(40L, 60L)
+        AppMotionLevel.SMOOTH -> (baseStaggerMs * 0.75f).toLong().coerceIn(24L, 40L)
         AppMotionLevel.OFF -> 0L
     }
 
     fun slideScaleFor(level: AppMotionLevel): Float = when (level) {
         AppMotionLevel.LUXURY -> 1f
-        AppMotionLevel.SMOOTH -> 0.55f
+        AppMotionLevel.SMOOTH -> 0.70f
         AppMotionLevel.OFF -> 0f
     }
 }
@@ -62,21 +75,22 @@ object KgMotion {
 val LocalMotionLevel = staticCompositionLocalOf { AppMotionLevel.LUXURY }
 
 @Composable
-fun gsapDuration(luxuryMs: Int): Int {
-    return KgMotion.durationFor(LocalMotionLevel.current, luxuryMs)
+fun gsapDuration(baseMs: Int): Int {
+    return KgMotion.durationFor(LocalMotionLevel.current, baseMs)
 }
 
 /**
- * Unified fast & silky GSAP Expo Out entrance for screen sections, cards, and banners.
- * Caps stagger at 4 slots so no card ever sits frozen waiting to enter.
+ * Floating bottom-to-top cascading entrance (slide up + fade in) for headings,
+ * category tiles, cards, images, icons, and buttons.
+ * Runs exclusively inside graphicsLayer { } for steady 60fps performance.
  */
 @Composable
 fun Modifier.gsapReveal(
     index: Int = 0,
-    slideYDp: Dp = 12.dp,
-    startScale: Float = 0.976f,
+    slideYDp: Dp = 18.dp,
+    startScale: Float = 0.972f,
     durationMs: Int = KgMotion.REVEAL_MS,
-    staggerMs: Long = 18L
+    staggerMs: Long = KgMotion.STAGGER_MS
 ): Modifier {
     val level = LocalMotionLevel.current
     if (level == AppMotionLevel.OFF) return this
@@ -91,20 +105,21 @@ fun Modifier.gsapReveal(
     }
 
     LaunchedEffect(level) {
-        val delayMs = index.coerceIn(0, 4) * KgMotion.staggerFor(level, staggerMs)
+        val cappedSlot = index.coerceIn(0, 12)
+        val delayMs = cappedSlot * KgMotion.staggerFor(level, staggerMs)
         if (delayMs > 0L) delay(delayMs)
         progress.animateTo(
             targetValue = 1f,
             animationSpec = tween(
                 durationMillis = KgMotion.durationFor(level, durationMs),
-                easing = KgMotion.ExpoOut
+                easing = KgMotion.CascadeOut
             )
         )
     }
 
     return this.graphicsLayer {
         val v = progress.value
-        alpha = (0.16f + 0.84f * v).coerceIn(0f, 1f)
+        alpha = v.coerceIn(0f, 1f)
         translationY = (1f - v) * slidePx
         val s = effectiveScale + (1f - effectiveScale) * v
         scaleX = s
@@ -113,29 +128,30 @@ fun Modifier.gsapReveal(
 }
 
 /**
- * Crisp GSAP-style text entrance for headings, section labels, and subtitles.
+ * Soft cascading text entrance for titles, section labels, and subtitles.
  */
 @Composable
 fun Modifier.gsapTextReveal(
     index: Int = 0,
-    slideYDp: Dp = 8.dp
+    slideYDp: Dp = 12.dp
 ): Modifier = this.gsapReveal(
     index = index,
     slideYDp = slideYDp,
     startScale = 0.99f,
     durationMs = KgMotion.TEXT_MS,
-    staggerMs = 14L
+    staggerMs = KgMotion.TEXT_STAGGER_MS
 )
 
 /**
- * Silky scroll-friendly GSAP Power4 Out entrance for LazyColumn & LazyVerticalGrid items.
- * Zero heavy delay stalls so fast scrolling stays smooth and consistent.
+ * Lightweight 60fps cascading scroll reveal for LazyColumn & LazyVerticalGrid rows/tiles.
+ * Initial visible items cascade cleanly (0..6 * 45ms); deeper items wave lightly (0..2 * 45ms)
+ * so fast scrolling stays buttery smooth on mid/low-end phones without stalling.
  */
 @Composable
 fun Modifier.gsapScrollReveal(
     index: Int = 0,
-    slideYDp: Dp = 10.dp,
-    startScale: Float = 0.986f
+    slideYDp: Dp = 14.dp,
+    startScale: Float = 0.98f
 ): Modifier {
     val level = LocalMotionLevel.current
     if (level == AppMotionLevel.OFF) return this
@@ -150,21 +166,21 @@ fun Modifier.gsapScrollReveal(
     }
 
     LaunchedEffect(Unit) {
-        val cappedSlot = index.coerceIn(0, 3)
-        val delayMs = cappedSlot * KgMotion.staggerFor(level, 12L)
+        val slot = if (index < 7) index.coerceAtLeast(0) else (index % 3)
+        val delayMs = slot * KgMotion.staggerFor(level, KgMotion.SCROLL_STAGGER_MS)
         if (delayMs > 0L) delay(delayMs)
         progress.animateTo(
             targetValue = 1f,
             animationSpec = tween(
                 durationMillis = KgMotion.durationFor(level, KgMotion.SCROLL_MS),
-                easing = KgMotion.Power4Out
+                easing = KgMotion.CascadeOut
             )
         )
     }
 
     return this.graphicsLayer {
         val v = progress.value
-        alpha = (0.34f + 0.66f * v).coerceIn(0f, 1f)
+        alpha = v.coerceIn(0f, 1f)
         translationY = (1f - v) * slidePx
         val s = effectiveScale + (1f - effectiveScale) * v
         scaleX = s
@@ -173,12 +189,12 @@ fun Modifier.gsapScrollReveal(
 }
 
 /**
- * Silky GSAP Expo Out pop-up card entrance for all dialogs, context menus, and bottom sheets.
+ * Smooth bottom-up floating entrance for dialogs, context menus, and popup cards.
  */
 @Composable
 fun Modifier.gsapPopupEntrance(
-    slideYDp: Dp = 14.dp,
-    startScale: Float = 0.935f,
+    slideYDp: Dp = 18.dp,
+    startScale: Float = 0.945f,
     durationMs: Int = KgMotion.POPUP_MS
 ): Modifier {
     val level = LocalMotionLevel.current
@@ -198,7 +214,7 @@ fun Modifier.gsapPopupEntrance(
             targetValue = 1f,
             animationSpec = tween(
                 durationMillis = KgMotion.durationFor(level, durationMs),
-                easing = KgMotion.ExpoOut
+                easing = KgMotion.CascadeOut
             )
         )
     }
@@ -214,7 +230,7 @@ fun Modifier.gsapPopupEntrance(
 }
 
 /**
- * Tactile GSAP-like press down scale (Power3Out down, smooth damped spring up).
+ * Tactile press-down micro-feedback (snappy down, gentle damped spring release).
  */
 @Composable
 fun Modifier.gsapPressScale(
@@ -226,14 +242,14 @@ fun Modifier.gsapPressScale(
 
     val isPressed by interactionSource.collectIsPressedAsState()
     val target = if (isPressed) {
-        if (level == AppMotionLevel.SMOOTH) 1f - (1f - pressedScale) * 0.6f else pressedScale
+        if (level == AppMotionLevel.SMOOTH) 1f - (1f - pressedScale) * 0.65f else pressedScale
     } else 1f
     val scale by animateFloatAsState(
         targetValue = target,
         animationSpec = if (isPressed) {
             tween(
-                durationMillis = KgMotion.durationFor(level, 90),
-                easing = KgMotion.Power3Out
+                durationMillis = 90,
+                easing = KgMotion.NaturalOut
             )
         } else {
             spring(dampingRatio = 0.78f, stiffness = Spring.StiffnessMedium)

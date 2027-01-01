@@ -14,6 +14,7 @@ import com.example.data.model.AppFontStyle
 import com.example.data.model.AppMotionLevel
 import com.example.data.model.AppPreferences
 import com.example.data.model.AppThemeMode
+import com.example.data.model.VaultLockType
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.first
@@ -42,6 +43,10 @@ class PreferencesRepository(private val context: Context) {
         val SERVER_PORT = intPreferencesKey("server_port")
         val PIN_HASH = stringPreferencesKey("vault_pin_hash")
         val PIN_SALT = stringPreferencesKey("vault_pin_salt")
+        val PATTERN_HASH = stringPreferencesKey("vault_pattern_hash")
+        val PATTERN_SALT = stringPreferencesKey("vault_pattern_salt")
+        val VAULT_LOCK_TYPE = stringPreferencesKey("vault_lock_type")
+        val VAULT_BIOMETRIC_ENABLED = booleanPreferencesKey("vault_biometric_enabled")
         val UPDATE_SOURCE_URL = stringPreferencesKey("update_source_url")
         val AUTO_BACKUP_ENABLED = booleanPreferencesKey("auto_backup_enabled")
     }
@@ -73,6 +78,10 @@ class PreferencesRepository(private val context: Context) {
                 serverPort = prefs[Keys.SERVER_PORT] ?: 8080,
                 pinHash = prefs[Keys.PIN_HASH] ?: "",
                 pinSalt = prefs[Keys.PIN_SALT] ?: "",
+                patternHash = prefs[Keys.PATTERN_HASH] ?: "",
+                patternSalt = prefs[Keys.PATTERN_SALT] ?: "",
+                vaultLockType = VaultLockType.fromKey(prefs[Keys.VAULT_LOCK_TYPE]),
+                vaultBiometricEnabled = prefs[Keys.VAULT_BIOMETRIC_ENABLED] ?: false,
                 updateSourceUrl = prefs[Keys.UPDATE_SOURCE_URL] ?: "",
                 autoBackupEnabled = prefs[Keys.AUTO_BACKUP_ENABLED] ?: true
             )
@@ -153,20 +162,45 @@ class PreferencesRepository(private val context: Context) {
     }
 
     suspend fun saveVaultPin(pin: String) {
-        val saltBytes = ByteArray(16)
-        SecureRandom().nextBytes(saltBytes)
-        val salt = Base64.encodeToString(saltBytes, Base64.NO_WRAP)
-        val hash = hashPin(pin, salt)
+        val salt = generateSalt()
+        val hash = hashSecret(pin, salt, "pin")
         context.kgDataStore.edit { prefs ->
             prefs[Keys.PIN_SALT] = salt
             prefs[Keys.PIN_HASH] = hash
+            prefs[Keys.VAULT_LOCK_TYPE] = VaultLockType.PIN.key
         }
     }
 
-    suspend fun clearVaultPin() {
+    suspend fun saveVaultPattern(pattern: String) {
+        val salt = generateSalt()
+        val hash = hashSecret(pattern, salt, "pattern")
+        context.kgDataStore.edit { prefs ->
+            prefs[Keys.PATTERN_SALT] = salt
+            prefs[Keys.PATTERN_HASH] = hash
+            prefs[Keys.VAULT_LOCK_TYPE] = VaultLockType.PATTERN.key
+        }
+    }
+
+    suspend fun setVaultLockType(type: VaultLockType) {
+        context.kgDataStore.edit { prefs ->
+            prefs[Keys.VAULT_LOCK_TYPE] = type.key
+        }
+    }
+
+    suspend fun setVaultBiometricEnabled(enabled: Boolean) {
+        context.kgDataStore.edit { prefs ->
+            prefs[Keys.VAULT_BIOMETRIC_ENABLED] = enabled
+        }
+    }
+
+    suspend fun clearVaultSecurity() {
         context.kgDataStore.edit { prefs ->
             prefs.remove(Keys.PIN_SALT)
             prefs.remove(Keys.PIN_HASH)
+            prefs.remove(Keys.PATTERN_SALT)
+            prefs.remove(Keys.PATTERN_HASH)
+            prefs.remove(Keys.VAULT_LOCK_TYPE)
+            prefs.remove(Keys.VAULT_BIOMETRIC_ENABLED)
         }
     }
 
@@ -174,14 +208,33 @@ class PreferencesRepository(private val context: Context) {
         val prefs = preferencesFlow.first()
         if (!prefs.isPinConfigured) return false
         return MessageDigest.isEqual(
-            hashPin(pin, prefs.pinSalt).toByteArray(Charsets.UTF_8),
+            hashSecret(pin, prefs.pinSalt, "pin").toByteArray(Charsets.UTF_8),
             prefs.pinHash.toByteArray(Charsets.UTF_8)
         )
     }
 
-    private fun hashPin(pin: String, salt: String): String {
+    suspend fun verifyVaultPattern(pattern: String): Boolean {
+        val prefs = preferencesFlow.first()
+        if (!prefs.isPatternConfigured) return false
+        return MessageDigest.isEqual(
+            hashSecret(pattern, prefs.patternSalt, "pattern").toByteArray(Charsets.UTF_8),
+            prefs.patternHash.toByteArray(Charsets.UTF_8)
+        )
+    }
+
+    private fun generateSalt(): String {
+        val saltBytes = ByteArray(16)
+        SecureRandom().nextBytes(saltBytes)
+        return Base64.encodeToString(saltBytes, Base64.NO_WRAP)
+    }
+
+    private fun hashSecret(secret: String, salt: String, kind: String): String {
         val digest = MessageDigest.getInstance("SHA-256")
-        val combined = "$salt:$pin:kg_manager_vault".toByteArray(Charsets.UTF_8)
+        val combined = if (kind == "pin") {
+            "$salt:$secret:kg_manager_vault"
+        } else {
+            "$salt:$secret:$kind:kg_manager_vault"
+        }.toByteArray(Charsets.UTF_8)
         return Base64.encodeToString(digest.digest(combined), Base64.NO_WRAP)
     }
 }

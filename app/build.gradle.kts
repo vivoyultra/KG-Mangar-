@@ -17,8 +17,8 @@ android {
     applicationId = "com.kgmanager.file"
     minSdk = 24
     targetSdk = 37
-    versionCode = 4
-    versionName = "2.4.0"
+    versionCode = 8
+    versionName = "2.6.2"
 
     val geminiApiKey = run {
       fun readProp(fileName: String, key: String): String? {
@@ -140,6 +140,7 @@ dependencies {
   implementation(libs.googleid)
   implementation(libs.zxing.core)
   implementation(libs.zip4j)
+  implementation(libs.androidx.biometric)
   // implementation(libs.firebase.appcheck.recaptcha)
   // implementation(libs.firebase.appcheck.debug)
   implementation(libs.kotlinx.coroutines.android)

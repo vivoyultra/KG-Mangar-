@@ -73,6 +73,7 @@ import com.example.data.model.AppThemeMode
 import com.example.data.model.ServerStatus
 import com.example.ui.components.FocusedGlassDialog
 import com.example.ui.components.GlassCard
+import com.example.ui.components.LocalBottomBarClearance
 import com.example.ui.components.focusedGlassSurfaceColor
 import com.example.ui.components.softEntrance
 import com.example.ui.theme.CatEmerald
@@ -80,6 +81,7 @@ import com.example.ui.theme.CatRed
 import com.example.ui.theme.LocalGlassTokens
 import com.example.ui.theme.fontFamilyFor
 import com.example.ui.theme.gsapReveal
+import com.example.ui.theme.gsapTextReveal
 
 @Composable
 fun SettingsScreen(
@@ -165,7 +167,12 @@ fun SettingsScreen(
             modifier = Modifier
                 .fillMaxSize()
                 .widthIn(max = 640.dp),
-            contentPadding = PaddingValues(start = 20.dp, end = 20.dp, top = 8.dp, bottom = 112.dp),
+            contentPadding = PaddingValues(
+                start = 20.dp,
+                end = 20.dp,
+                top = 8.dp,
+                bottom = LocalBottomBarClearance.current
+            ),
             verticalArrangement = Arrangement.spacedBy(16.dp)
         ) {
             item(key = "settings_title") {
@@ -173,7 +180,7 @@ fun SettingsScreen(
                     text = stringResource(R.string.settings_title),
                     style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold),
                     color = tokens.textPrimary,
-                    modifier = Modifier.gsapReveal(0)
+                    modifier = Modifier.gsapTextReveal(0)
                 )
             }
 
@@ -254,7 +261,7 @@ fun SettingsScreen(
                     color = tokens.textPrimary,
                     modifier = Modifier
                         .padding(start = 4.dp, top = 4.dp)
-                        .gsapReveal(2)
+                        .gsapTextReveal(2)
                 )
             }
             item(key = "settings_permissions_card") {

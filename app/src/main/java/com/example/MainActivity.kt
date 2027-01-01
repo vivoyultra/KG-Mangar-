@@ -9,6 +9,7 @@ import android.os.Bundle
 import android.provider.Settings
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
+import androidx.fragment.app.FragmentActivity
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
@@ -29,12 +30,16 @@ import com.example.ui.theme.KgMotion
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
@@ -59,13 +64,20 @@ import com.example.data.model.NavTab
 import com.example.data.model.OverlayScreen
 import com.example.data.model.PendingClipboardMode
 import com.example.data.repository.MediaAndArchiveEngine
+import com.example.ui.components.DockMetrics
 import com.example.ui.components.FileMenuActions
 import com.example.ui.components.FloatingGlassNavBar
 import com.example.ui.components.FloatingMusicPlayerBar
 import com.example.ui.components.FullMusicPlayerDialog
 import com.example.ui.components.KgTopBar
 import com.example.ui.components.LiquidGlassBackground
+import com.example.ui.components.LocalBottomBarClearance
 import com.example.ui.components.UpdateAvailableDialog
+import com.example.ui.components.getVaultBiometricStatus
+import com.example.ui.components.openBiometricEnrollSettings
+import com.example.ui.components.rememberBottomBarCollapseState
+import com.example.ui.components.showVaultBiometricPrompt
+import androidx.compose.ui.input.nestedscroll.nestedScroll
 import com.example.ui.screens.AboutScreen
 import com.example.ui.screens.ArchiveBrowserScreen
 import com.example.ui.screens.CategoryBrowserScreen
@@ -89,7 +101,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 
-class MainActivity : ComponentActivity() {
+class MainActivity : FragmentActivity() {
     private val pendingIntentFlow = MutableStateFlow<Intent?>(null)
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -253,140 +265,168 @@ private fun KgManagerRoot(
 
     val launchSafPicker: () -> Unit = remember { { safPickerLauncher.launch(null) } }
 
+    val collapseState = rememberBottomBarCollapseState(triggerThreshold = 10.dp)
+    val canCollapseBottomBar = activeOverlay == null && isMusicBarVisible
+    collapseState.isInstantMode = prefs.motionLevel == AppMotionLevel.OFF
+    LaunchedEffect(canCollapseBottomBar) {
+        collapseState.updateEnabled(canCollapseBottomBar)
+    }
+    LaunchedEffect(currentTab, activeOverlay) {
+        collapseState.expand(force = true)
+    }
+    val navBarInsetDp = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
+    val bottomClearance = navBarInsetDp + when {
+        activeOverlay == null && isMusicBarVisible ->
+            DockMetrics.MiniBottomMarginWithNav + DockMetrics.MiniExpandedHeight + 22.dp
+        activeOverlay == null ->
+            DockMetrics.NavBottomMargin + DockMetrics.NavHeight + 22.dp
+        showMiniMusicPill && isMusicBarVisible ->
+            DockMetrics.MiniBottomMarginSolo + DockMetrics.MiniExpandedHeight + 22.dp
+        else -> 28.dp
+    }
+
     KgManagerTheme(
         darkTheme = effectiveDarkMode,
         enableGlassBlur = prefs.enableGlassBlur,
         fontStyle = prefs.fontStyle,
         motionLevel = prefs.motionLevel
     ) {
-        LiquidGlassBackground {
-            Column(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .then(if (isFullscreenOverlay) Modifier else Modifier.statusBarsPadding())
-            ) {
-                if (!isFullscreenOverlay) {
-                    KgTopBar(
-                        themeMode = prefs.themeMode,
-                        onSelectThemeMode = vm::setThemeMode,
-                        showSearchButton = activeOverlay == null && currentTab == NavTab.HOME,
-                        onSearchClick = { vm.pushOverlay(OverlayScreen.Search) }
-                    )
-                }
+        CompositionLocalProvider(LocalBottomBarClearance provides bottomClearance) {
+            LiquidGlassBackground {
+                Column(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .then(if (isFullscreenOverlay) Modifier else Modifier.statusBarsPadding())
+                ) {
+                    if (!isFullscreenOverlay) {
+                        KgTopBar(
+                            themeMode = prefs.themeMode,
+                            onSelectThemeMode = vm::setThemeMode,
+                            showSearchButton = false,
+                            onSearchClick = { vm.pushOverlay(OverlayScreen.Search) }
+                        )
+                    }
 
-                Box(modifier = Modifier.weight(1f)) {
-                    if (activeOverlay != null) {
-                        val inMs = KgMotion.durationFor(prefs.motionLevel, 340)
-                        val outMs = KgMotion.durationFor(prefs.motionLevel, 170)
-                        AnimatedContent(
-                            targetState = activeOverlay,
-                            transitionSpec = {
-                                if (prefs.motionLevel == AppMotionLevel.OFF) {
-                                    fadeIn(tween(0)) togetherWith fadeOut(tween(0))
-                                } else {
-                                    (fadeIn(tween(inMs, easing = KgMotion.ExpoOut)) +
-                                        slideInVertically(tween(inMs, easing = KgMotion.ExpoOut)) { it / 22 } +
-                                        scaleIn(tween(inMs, easing = KgMotion.ExpoOut), initialScale = 0.968f)) togetherWith
-                                        (fadeOut(tween(outMs, easing = KgMotion.Power3Out)) +
-                                            scaleOut(tween(outMs, easing = KgMotion.Power3Out), targetScale = 0.98f))
-                                }
-                            },
-                            label = "overlay_transition"
-                        ) { screen ->
-                            ActiveOverlayHost(
-                                screen = screen,
-                                activity = activity,
-                                vm = vm,
-                                requestAllFilesAccess = requestAllFilesAccess
-                            )
-                        }
-                    } else {
-                        val tabInMs = KgMotion.durationFor(prefs.motionLevel, 320)
-                        val tabOutMs = KgMotion.durationFor(prefs.motionLevel, 150)
-                        // GSAP Expo/Power directional tab transition
-                        AnimatedContent(
-                            targetState = currentTab,
-                            transitionSpec = {
-                                if (prefs.motionLevel == AppMotionLevel.OFF) {
-                                    fadeIn(tween(0)) togetherWith fadeOut(tween(0))
-                                } else {
-                                    val dir = if (targetState.ordinal >= initialState.ordinal) 1 else -1
-                                    (fadeIn(tween(tabInMs, easing = KgMotion.ExpoOut)) +
-                                        slideInHorizontally(tween(tabInMs, easing = KgMotion.ExpoOut)) { (it / 24) * dir } +
-                                        scaleIn(tween(tabInMs, easing = KgMotion.ExpoOut), initialScale = 0.982f)) togetherWith
-                                        (fadeOut(tween(tabOutMs, easing = KgMotion.Power3Out)) +
-                                            slideOutHorizontally(tween(tabOutMs, easing = KgMotion.Power3Out)) { -(it / 36) * dir })
-                                }
-                            },
-                            label = "tab_transition"
-                        ) { tab ->
-                            when (tab) {
-                                NavTab.HOME -> HomeTabHost(
+                    Box(
+                        modifier = Modifier
+                            .weight(1f)
+                            .nestedScroll(collapseState.nestedScrollConnection)
+                    ) {
+                        if (activeOverlay != null) {
+                            val inMs = KgMotion.durationFor(prefs.motionLevel, 380)
+                            val outMs = KgMotion.exitDurationFor(prefs.motionLevel, 190)
+                            AnimatedContent(
+                                targetState = activeOverlay,
+                                transitionSpec = {
+                                    if (prefs.motionLevel == AppMotionLevel.OFF) {
+                                        fadeIn(tween(0)) togetherWith fadeOut(tween(0))
+                                    } else {
+                                        (fadeIn(tween(inMs, easing = KgMotion.CascadeOut)) +
+                                            slideInVertically(tween(inMs, easing = KgMotion.CascadeOut)) { it / 20 } +
+                                            scaleIn(tween(inMs, easing = KgMotion.CascadeOut), initialScale = 0.972f)) togetherWith
+                                            (fadeOut(tween(outMs, easing = KgMotion.NaturalOut)) +
+                                                scaleOut(tween(outMs, easing = KgMotion.NaturalOut), targetScale = 0.985f))
+                                    }
+                                },
+                                label = "overlay_transition"
+                            ) { screen ->
+                                ActiveOverlayHost(
+                                    screen = screen,
+                                    activity = activity,
                                     vm = vm,
-                                    onOpenSafPicker = launchSafPicker
-                                )
-                                NavTab.FILES -> FilesTabHost(
-                                    vm = vm,
-                                    requestAllFilesAccess = requestAllFilesAccess,
-                                    onPickSafFolder = launchSafPicker
-                                )
-                                NavTab.SETTINGS -> SettingsTabHost(
-                                    vm = vm,
-                                    effectiveDarkMode = effectiveDarkMode,
                                     requestAllFilesAccess = requestAllFilesAccess
                                 )
-                                NavTab.ABOUT -> AboutTabHost(
-                                    activity = activity,
-                                    vm = vm
-                                )
+                            }
+                        } else {
+                            val crossfadeMs = if (prefs.motionLevel == AppMotionLevel.OFF) 0 else 100
+                            // 100ms crossfade triggered after the Liquid Glass capsule lands
+                            AnimatedContent(
+                                targetState = currentTab,
+                                transitionSpec = {
+                                    fadeIn(tween(durationMillis = crossfadeMs)) togetherWith
+                                        fadeOut(tween(durationMillis = crossfadeMs))
+                                },
+                                label = "tab_transition"
+                            ) { tab ->
+                                when (tab) {
+                                    NavTab.HOME -> HomeTabHost(
+                                        vm = vm,
+                                        onOpenSafPicker = launchSafPicker
+                                    )
+                                    NavTab.FILES -> FilesTabHost(
+                                        vm = vm,
+                                        requestAllFilesAccess = requestAllFilesAccess,
+                                        onPickSafFolder = launchSafPicker
+                                    )
+                                    NavTab.SETTINGS -> SettingsTabHost(
+                                        vm = vm,
+                                        effectiveDarkMode = effectiveDarkMode,
+                                        requestAllFilesAccess = requestAllFilesAccess
+                                    )
+                                    NavTab.ABOUT -> AboutTabHost(
+                                        activity = activity,
+                                        vm = vm
+                                    )
+                                }
                             }
                         }
                     }
                 }
-            }
 
-            // Isolated mini player host: only visible on main tabs (Beranda/Files/Setelan/Tentang) and Music category
-            if (showMiniMusicPill) {
-                FloatingMusicPlayerHost(
-                    vm = vm,
-                    bottomInset = if (activeOverlay == null) 94.dp else 16.dp,
-                    modifier = Modifier.align(Alignment.BottomCenter)
-                )
-            }
-
-            if (activeOverlay == null) {
-                FloatingGlassNavBar(
-                    currentTab = currentTab,
-                    enableSlidingCapsule = prefs.enableSlidingCapsule,
-                    onSelectTab = vm::selectTab,
-                    modifier = Modifier.align(Alignment.BottomCenter)
-                )
-            }
-
-            SnackbarHost(
-                hostState = snackbarHostState,
-                modifier = Modifier
-                    .align(Alignment.BottomCenter)
-                    .padding(
-                        bottom = when {
-                            isFullscreenOverlay -> 88.dp
-                            activeOverlay == null && isMusicBarVisible -> 170.dp
-                            activeOverlay == null -> 96.dp
-                            showMiniMusicPill && isMusicBarVisible -> 90.dp
-                            else -> 20.dp
-                        }
+                // Navigation capsule + separate circular Search button sit BEHIND the collapsing mini player
+                if (activeOverlay == null) {
+                    FloatingGlassNavBar(
+                        currentTab = currentTab,
+                        enableSlidingCapsule = prefs.enableSlidingCapsule,
+                        onSelectTab = vm::selectTab,
+                        collapseProgress = { collapseState.progress },
+                        onSearchClick = { vm.pushOverlay(OverlayScreen.Search) },
+                        modifier = Modifier.align(Alignment.BottomCenter)
                     )
-            )
+                }
 
-            if (showFullMusicPlayer) {
-                FullMusicPlayerHost(vm = vm)
+                // Mini player sits IN FRONT of the navigation capsule and collapses smoothly down onto it
+                if (showMiniMusicPill) {
+                    FloatingMusicPlayerHost(
+                        vm = vm,
+                        bottomInset = if (activeOverlay == null) DockMetrics.NavBottomMargin else DockMetrics.MiniBottomMarginSolo,
+                        collapseTravelDp = if (activeOverlay == null) {
+                            DockMetrics.MiniBottomMarginWithNav - DockMetrics.NavBottomMargin
+                        } else 0.dp,
+                        collapseProgress = { if (activeOverlay == null) collapseState.progress else 0f },
+                        onCollapsedHomeClick = { collapseState.expand() },
+                        modifier = Modifier.align(Alignment.BottomCenter)
+                    )
+                }
+
+                SnackbarHost(
+                    hostState = snackbarHostState,
+                    modifier = Modifier
+                        .align(Alignment.BottomCenter)
+                        .padding(
+                            bottom = navBarInsetDp + when {
+                                isFullscreenOverlay -> 88.dp
+                                activeOverlay == null && isMusicBarVisible ->
+                                    DockMetrics.MiniBottomMarginWithNav + DockMetrics.MiniExpandedHeight + 12.dp
+                                activeOverlay == null ->
+                                    DockMetrics.NavBottomMargin + DockMetrics.NavHeight + 12.dp
+                                showMiniMusicPill && isMusicBarVisible ->
+                                    DockMetrics.MiniBottomMarginSolo + DockMetrics.MiniExpandedHeight + 12.dp
+                                else -> 20.dp
+                            }
+                        )
+                )
+
+                if (showFullMusicPlayer) {
+                    FullMusicPlayerHost(vm = vm)
+                }
+
+                if (showServerSheet) {
+                    WifiServerSheetHost(vm = vm)
+                }
+
+                UpdatePopupHost(vm = vm)
             }
-
-            if (showServerSheet) {
-                WifiServerSheetHost(vm = vm)
-            }
-
-            UpdatePopupHost(vm = vm)
         }
     }
 }
@@ -689,14 +729,62 @@ private fun ActiveOverlayHost(
             val prefs by vm.preferences.collectAsStateWithLifecycle()
             val isVaultUnlocked by vm.isVaultUnlocked.collectAsStateWithLifecycle()
             val safeVaultItems by vm.safeVaultItems.collectAsStateWithLifecycle()
+            val lifecycleOwner = LocalLifecycleOwner.current
+            var biometricStatus by remember(activity) {
+                mutableStateOf(getVaultBiometricStatus(activity))
+            }
+            DisposableEffect(lifecycleOwner, activity) {
+                val observer = LifecycleEventObserver { _, event ->
+                    if (event == Lifecycle.Event.ON_RESUME) {
+                        biometricStatus = getVaultBiometricStatus(activity)
+                    }
+                }
+                lifecycleOwner.lifecycle.addObserver(observer)
+                onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+            }
             SafeFolderScreen(
                 isPinConfigured = prefs.isPinConfigured,
+                isPatternConfigured = prefs.isPatternConfigured,
+                activeLockType = prefs.activeVaultLockType,
+                isBiometricEnabled = prefs.vaultBiometricEnabled,
+                biometricStatus = biometricStatus,
                 isUnlocked = isVaultUnlocked,
                 vaultItems = safeVaultItems,
                 onBack = vm::popOverlay,
                 onSetupPin = vm::setupVaultPin,
                 onVerifyPin = vm::verifyVaultPin,
-                onResetPin = vm::resetVaultPin,
+                onSetupPattern = vm::setupVaultPattern,
+                onVerifyPattern = vm::verifyVaultPattern,
+                onSelectLockType = vm::setVaultLockType,
+                onToggleBiometric = vm::setVaultBiometricEnabled,
+                onVerifyBiometricForEnable = { onSuccess, onError ->
+                    val fragmentActivity = activity as? FragmentActivity
+                    if (fragmentActivity != null) {
+                        showVaultBiometricPrompt(
+                            activity = fragmentActivity,
+                            title = "Aktifkan Sidik Jari",
+                            subtitle = "Sentuh sensor di layar, samping, atau belakang untuk konfirmasi",
+                            onSuccess = onSuccess,
+                            onError = onError
+                        )
+                    } else {
+                        onError("Sidik jari tidak tersedia di layar ini.")
+                    }
+                },
+                onOpenBiometricSettings = { openBiometricEnrollSettings(activity) },
+                onTriggerBiometric = { onError ->
+                    val fragmentActivity = activity as? FragmentActivity
+                    if (fragmentActivity != null) {
+                        showVaultBiometricPrompt(
+                            activity = fragmentActivity,
+                            onSuccess = vm::unlockVaultWithBiometric,
+                            onError = onError
+                        )
+                    } else {
+                        onError("Sidik jari tidak tersedia di layar ini.")
+                    }
+                },
+                onResetSecurity = vm::resetVaultSecurity,
                 onRestoreItem = vm::restoreVaultItem,
                 onDeleteItem = vm::deleteVaultItem
             )
@@ -841,6 +929,9 @@ private fun ActiveOverlayHost(
 private fun FloatingMusicPlayerHost(
     vm: KgManagerViewModel,
     bottomInset: androidx.compose.ui.unit.Dp,
+    collapseTravelDp: androidx.compose.ui.unit.Dp,
+    collapseProgress: () -> Float,
+    onCollapsedHomeClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     val musicState by vm.musicState.collectAsStateWithLifecycle()
@@ -855,6 +946,9 @@ private fun FloatingMusicPlayerHost(
         onToggleFavorite = vm::toggleFavoriteCurrentTrack,
         onTogglePlayPause = vm::toggleMusicPlayPause,
         onNext = vm::playNextMusic,
+        collapseProgress = collapseProgress,
+        collapseTravelDp = collapseTravelDp,
+        onCollapsedHomeClick = onCollapsedHomeClick,
         modifier = modifier
     )
 }

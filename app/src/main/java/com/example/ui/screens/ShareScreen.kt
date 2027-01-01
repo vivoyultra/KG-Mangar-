@@ -755,7 +755,7 @@ private fun ShareReceiveContent(
 
                     for (i in 0 until filesArr.length()) {
                         val item = filesArr.getJSONObject(i)
-                        val name = item.getString("name").replace("/", "_")
+                        val name = File(item.getString("name")).name.ifBlank { "file_${i + 1}" }
                         val filePath = item.getString("url")
                         val totalSize = item.optLong("size", 0L).coerceAtLeast(1L)
 

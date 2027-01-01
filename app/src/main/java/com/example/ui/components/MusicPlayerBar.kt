@@ -20,6 +20,7 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -31,6 +32,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -43,6 +45,7 @@ import androidx.compose.material.icons.rounded.FastForward
 import androidx.compose.material.icons.rounded.FastRewind
 import androidx.compose.material.icons.rounded.Favorite
 import androidx.compose.material.icons.rounded.FavoriteBorder
+import androidx.compose.material.icons.rounded.Home
 import androidx.compose.material.icons.rounded.MusicNote
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PlayArrow
@@ -66,21 +69,37 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.RoundRect
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.CompositingStrategy
+import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.clipPath
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.onClick
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.data.media.MusicPlayerState
@@ -90,6 +109,7 @@ import com.example.ui.theme.KgMotion
 import com.example.ui.theme.LocalGlassTokens
 import com.example.ui.theme.LocalMotionLevel
 import com.example.ui.theme.gsapReveal
+import kotlin.math.roundToInt
 
 @Composable
 fun FloatingMusicPlayerBar(
@@ -100,9 +120,13 @@ fun FloatingMusicPlayerBar(
     onToggleFavorite: () -> Unit,
     onTogglePlayPause: () -> Unit,
     onNext: () -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    collapseProgress: () -> Float = { 0f },
+    collapseTravelDp: Dp = 0.dp,
+    onCollapsedHomeClick: () -> Unit = {}
 ) {
     val motionLevel = LocalMotionLevel.current
+    val density = LocalDensity.current
     AnimatedVisibility(
         visible = state.isVisible && state.currentTrack != null,
         enter = fadeIn(tween(KgMotion.durationFor(motionLevel, 280), easing = KgMotion.Power3Out)) +
@@ -120,10 +144,9 @@ fun FloatingMusicPlayerBar(
         modifier = modifier
             .fillMaxWidth()
             .navigationBarsPadding()
-            .padding(horizontal = 16.dp)
+            .padding(horizontal = DockMetrics.HorizontalPadding)
             .padding(bottom = bottomInset)
     ) {
-        val pillShape = remember { RoundedCornerShape(percent = 50) }
         val artShape = remember { RoundedCornerShape(12.dp) }
         val ambientColor = Color(state.ambientColorArgb)
         val pillBgBrush = remember(state.ambientColorArgb) {
@@ -151,163 +174,353 @@ fun FloatingMusicPlayerBar(
             }
         }
 
+        val travelPx = remember(density, collapseTravelDp) {
+            with(density) { collapseTravelDp.toPx() }
+        }
+        val expandedHeightPx = remember(density) {
+            with(density) { DockMetrics.MiniExpandedHeight.toPx() }
+        }
+        val collapsedHeightPx = remember(density) {
+            with(density) { DockMetrics.NavHeight.toPx() }
+        }
+        val homeClusterShiftPx = remember(density) {
+            with(density) { DockMetrics.CollapsedHomeClusterWidth.toPx() }
+        }
+        val homeSlideInPx = remember(density) {
+            with(density) { 14.dp.toPx() }
+        }
+        val progressBarHeightPx = remember(density) {
+            with(density) { 2.5.dp.toPx() }
+        }
+        val borderWidthPx = remember(density) {
+            with(density) { 1.dp.toPx() }
+        }
+        val shadowOffsetPx = remember(density) {
+            with(density) { 3.dp.toPx() }
+        }
+        val pillPath = remember { Path() }
+
         Box(
-            modifier = Modifier.fillMaxWidth(),
+            modifier = Modifier
+                .fillMaxWidth()
+                // Placement-phase only: moves BOTH visuals AND clickable hit-area cleanly at 60fps
+                .offset {
+                    val p = collapseProgress().coerceIn(0f, 1f)
+                    IntOffset(0, (-travelPx * (1f - p)).roundToInt())
+                },
             contentAlignment = Alignment.Center
         ) {
             Box(
                 modifier = Modifier
-                    .widthIn(max = 460.dp)
+                    .widthIn(max = DockMetrics.MaxWidth)
                     .fillMaxWidth()
-                    .height(64.dp)
+                    .height(DockMetrics.NavHeight)
                     .testTag("floating_music_player_pill")
-                    .shadow(
-                        elevation = 6.dp,
-                        shape = pillShape,
-                        ambientColor = Color(0x40000000),
-                        spotColor = Color(0x40000000)
-                    )
-                    .clip(pillShape)
-                    .background(pillBgBrush)
-                    .border(width = 1.dp, brush = pillBorderBrush, shape = pillShape)
-                    .clickable(
-                        interactionSource = remember { MutableInteractionSource() },
-                        indication = ripple(color = Color.White.copy(alpha = 0.18f)),
-                        onClick = onBarClick
-                    )
-            ) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .padding(start = 10.dp, end = 6.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    // Album art thumbnail with overlaid animated blue equalizer badge
-                    Box(
-                        modifier = Modifier.size(44.dp),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Box(
-                            modifier = Modifier
-                                .fillMaxSize()
-                                .clip(artShape)
-                                .background(artBgBrush),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            if (trackArt != null) {
-                                Image(
-                                    bitmap = trackArt,
-                                    contentDescription = state.displayTitle,
-                                    contentScale = ContentScale.Crop,
-                                    modifier = Modifier.fillMaxSize()
-                                )
-                            } else {
-                                Icon(
-                                    imageVector = Icons.Rounded.MusicNote,
-                                    contentDescription = state.displayTitle,
-                                    tint = Color.White.copy(alpha = 0.9f),
-                                    modifier = Modifier.size(22.dp)
+                    .drawBehind {
+                        val p = collapseProgress().coerceIn(0f, 1f)
+                        val liveH = if (collapseTravelDp > 0.dp) {
+                            expandedHeightPx + (collapsedHeightPx - expandedHeightPx) * p
+                        } else {
+                            DockMetrics.MiniExpandedHeight.toPx().coerceAtMost(size.height)
+                        }
+                        val topY = size.height - liveH
+                        val radius = liveH / 2f
+                        val corner = CornerRadius(radius, radius)
+
+                        // Soft drop shadow hugging the live capsule height
+                        drawRoundRect(
+                            color = Color(0x40000000),
+                            topLeft = Offset(0f, topY + shadowOffsetPx),
+                            size = Size(size.width, liveH),
+                            cornerRadius = corner
+                        )
+
+                        // Clipped capsule fill + bottom progress line
+                        pillPath.reset()
+                        pillPath.addRoundRect(
+                            RoundRect(
+                                left = 0f,
+                                top = topY,
+                                right = size.width,
+                                bottom = size.height,
+                                radiusX = radius,
+                                radiusY = radius
+                            )
+                        )
+                        clipPath(pillPath) {
+                            drawRect(
+                                brush = pillBgBrush,
+                                topLeft = Offset(0f, topY),
+                                size = Size(size.width, liveH)
+                            )
+                            val progTop = size.height - progressBarHeightPx
+                            drawRect(
+                                color = Color(0x26FFFFFF),
+                                topLeft = Offset(0f, progTop),
+                                size = Size(size.width, progressBarHeightPx)
+                            )
+                            val progW = size.width * state.progress.coerceIn(0f, 1f)
+                            if (progW > 0f) {
+                                drawRect(
+                                    color = Color(0xD6FFFFFF),
+                                    topLeft = Offset(0f, progTop),
+                                    size = Size(progW, progressBarHeightPx)
                                 )
                             }
                         }
 
-                        EqualizerBadge(
-                            isPlaying = state.isPlaying,
-                            modifier = Modifier
-                                .align(Alignment.BottomCenter)
-                                .padding(bottom = 2.dp)
-                        )
-                    }
-
-                    Spacer(Modifier.width(11.dp))
-
-                    // Title & Artist
-                    Column(
-                        modifier = Modifier.weight(1f),
-                        verticalArrangement = Arrangement.Center
-                    ) {
-                        Text(
-                            text = state.displayTitle,
-                            style = MaterialTheme.typography.titleSmall.copy(
-                                fontWeight = FontWeight.Bold,
-                                fontSize = 14.5.sp
+                        // Crisp 1.dp glass rim border matching the live height
+                        val half = borderWidthPx / 2f
+                        drawRoundRect(
+                            brush = pillBorderBrush,
+                            topLeft = Offset(half, topY + half),
+                            size = Size(
+                                (size.width - borderWidthPx).coerceAtLeast(0f),
+                                (liveH - borderWidthPx).coerceAtLeast(0f)
                             ),
-                            color = Color.White,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                        Text(
-                            text = state.errorMessage ?: state.displayArtist,
-                            style = MaterialTheme.typography.bodySmall.copy(
-                                fontSize = 12.5.sp
+                            cornerRadius = CornerRadius(
+                                ((liveH - borderWidthPx) / 2f).coerceAtLeast(0f),
+                                ((liveH - borderWidthPx) / 2f).coerceAtLeast(0f)
                             ),
-                            color = if (state.errorMessage != null) Color(0xFFFF8F8F) else Color(0xFFBFC6D2),
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
+                            style = Stroke(width = borderWidthPx)
                         )
                     }
-
-                    // Action buttons (Heart, Play/Pause, Next) with clean accessible touch targets
-                    IconButton(
-                        onClick = onToggleFavorite,
-                        modifier = Modifier
-                            .minimumInteractiveComponentSize()
-                            .testTag("music_pill_favorite_button")
-                    ) {
-                        Icon(
-                            imageVector = if (isFavorite) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder,
-                            contentDescription = if (isFavorite) "Hapus dari favorit" else "Tambahkan ke favorit",
-                            tint = if (isFavorite) Color(0xFFFF5E7E) else Color.White,
-                            modifier = Modifier.size(22.dp)
-                        )
+                    .pointerInput(onBarClick, onCollapsedHomeClick, homeClusterShiftPx) {
+                        detectTapGestures { offset ->
+                            val p = collapseProgress().coerceIn(0f, 1f)
+                            if (p > 0.5f && offset.x <= homeClusterShiftPx + 8.dp.toPx()) {
+                                onCollapsedHomeClick()
+                            } else {
+                                onBarClick()
+                            }
+                        }
                     }
-
-                    IconButton(
-                        onClick = onTogglePlayPause,
-                        modifier = Modifier
-                            .minimumInteractiveComponentSize()
-                            .testTag("music_pill_play_pause_button")
-                    ) {
-                        Icon(
-                            imageVector = if (state.isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
-                            contentDescription = if (state.isPlaying) "Jeda" else "Putar",
-                            tint = Color.White,
-                            modifier = Modifier.size(27.dp)
-                        )
+                    .semantics {
+                        role = Role.Button
+                        contentDescription = "Buka pemutar musik"
+                        onClick(label = "Buka pemutar musik") {
+                            onBarClick()
+                            true
+                        }
                     }
-
-                    IconButton(
-                        onClick = onNext,
-                        modifier = Modifier
-                            .minimumInteractiveComponentSize()
-                            .testTag("music_pill_next_button")
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.FastForward,
-                            contentDescription = "Lagu berikutnya",
-                            tint = Color.White,
-                            modifier = Modifier.size(24.dp)
-                        )
-                    }
-                }
-
-                // Thin bottom progress line driven strictly in GPU draw layer (zero measure/layout ticks!)
+            ) {
+                // Content row vertically centered inside the live capsule height via GPU translationY
                 Box(
                     modifier = Modifier
-                        .align(Alignment.BottomStart)
-                        .fillMaxWidth()
-                        .height(2.5.dp)
-                        .background(Color(0x24FFFFFF))
+                        .fillMaxSize()
+                        .graphicsLayer {
+                            val p = collapseProgress().coerceIn(0f, 1f)
+                            val liveH = if (collapseTravelDp > 0.dp) {
+                                expandedHeightPx + (collapsedHeightPx - expandedHeightPx) * p
+                            } else {
+                                DockMetrics.MiniExpandedHeight.toPx().coerceAtMost(size.height)
+                            }
+                            translationY = (size.height - liveH) / 2f
+                        }
                 ) {
-                    Box(
+                    // Collapsed [Home] | button + divider (appears from left strictly between p = 0.5 and 0.9)
+                    Row(
+                        modifier = Modifier
+                            .align(Alignment.CenterStart)
+                            .padding(start = 6.dp)
+                            .height(48.dp)
+                            .graphicsLayer {
+                                val p = collapseProgress().coerceIn(0f, 1f)
+                                val homeT = ((p - 0.50f) / 0.40f).coerceIn(0f, 1f)
+                                alpha = homeT
+                                translationX = -(1f - homeT) * homeSlideInPx
+                                val s = 0.88f + 0.12f * homeT
+                                scaleX = s
+                                scaleY = s
+                            }
+                            .testTag("music_pill_collapsed_home_button")
+                            .semantics {
+                                role = Role.Button
+                                contentDescription = "Perluas navigasi"
+                                onClick(label = "Perluas navigasi") {
+                                    if (collapseProgress() > 0.5f) {
+                                        onCollapsedHomeClick()
+                                        true
+                                    } else false
+                                }
+                            },
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Box(
+                            modifier = Modifier.size(DockMetrics.CollapsedHomeWidth),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Home,
+                                contentDescription = "Beranda",
+                                tint = Color.White,
+                                modifier = Modifier.size(22.dp)
+                            )
+                        }
+                        Box(
+                            modifier = Modifier
+                                .width(1.dp)
+                                .height(26.dp)
+                                .background(Color(0x40FFFFFF))
+                        )
+                    }
+
+                    // Main horizontal layout: Cover + Title shift right by [Home] | width; right actions stay fixed
+                    Row(
                         modifier = Modifier
                             .fillMaxSize()
-                            .graphicsLayer {
-                                transformOrigin = TransformOrigin(0f, 0.5f)
-                                scaleX = state.progress.coerceIn(0f, 1f)
+                            .padding(start = 10.dp, end = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        // Cover + Title cluster (slides right as a unit, right-edge fade protects Heart button)
+                        Row(
+                            modifier = Modifier
+                                .weight(1f)
+                                .fillMaxHeight()
+                                .graphicsLayer {
+                                    val p = collapseProgress().coerceIn(0f, 1f)
+                                    translationX = homeClusterShiftPx * p
+                                },
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            // Album art thumbnail (fixed 42.dp size, never shrinks)
+                            Box(
+                                modifier = Modifier.size(42.dp),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxSize()
+                                        .clip(artShape)
+                                        .background(artBgBrush),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    if (trackArt != null) {
+                                        Image(
+                                            bitmap = trackArt,
+                                            contentDescription = state.displayTitle,
+                                            contentScale = ContentScale.Crop,
+                                            modifier = Modifier.fillMaxSize()
+                                        )
+                                    } else {
+                                        Icon(
+                                            imageVector = Icons.Rounded.MusicNote,
+                                            contentDescription = state.displayTitle,
+                                            tint = Color.White.copy(alpha = 0.9f),
+                                            modifier = Modifier.size(22.dp)
+                                        )
+                                    }
+                                }
+
+                                EqualizerBadge(
+                                    isPlaying = state.isPlaying,
+                                    modifier = Modifier
+                                        .align(Alignment.BottomCenter)
+                                        .padding(bottom = 2.dp)
+                                )
                             }
-                            .background(Color(0xCCFFFFFF))
-                    )
+
+                            Spacer(Modifier.width(10.dp))
+
+                            // Title (single line) & Artist with GPU right-edge fade clipped strictly before Heart button
+                            Column(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .graphicsLayer {
+                                        compositingStrategy = CompositingStrategy.Offscreen
+                                    }
+                                    .drawWithContent {
+                                        val p = collapseProgress().coerceIn(0f, 1f)
+                                        val availableW = (size.width - homeClusterShiftPx * p).coerceAtLeast(0f)
+                                        val fadeW = with(density) { 26.dp.toPx() }.coerceAtMost(availableW)
+                                        val rightFade = Brush.horizontalGradient(
+                                            colorStops = arrayOf(
+                                                0.0f to Color.Black,
+                                                1.0f to Color.Transparent
+                                            ),
+                                            startX = (availableW - fadeW).coerceAtLeast(0f),
+                                            endX = availableW
+                                        )
+                                        drawContext.canvas.save()
+                                        drawContext.canvas.clipRect(0f, 0f, availableW, size.height)
+                                        this@drawWithContent.drawContent()
+                                        if (availableW > 0f && fadeW > 0f) {
+                                            drawRect(
+                                                brush = rightFade,
+                                                topLeft = Offset((availableW - fadeW).coerceAtLeast(0f), 0f),
+                                                size = Size(fadeW, size.height),
+                                                blendMode = BlendMode.DstIn
+                                            )
+                                        }
+                                        drawContext.canvas.restore()
+                                    },
+                                verticalArrangement = Arrangement.Center
+                            ) {
+                                Text(
+                                    text = state.displayTitle,
+                                    style = MaterialTheme.typography.titleSmall.copy(
+                                        fontWeight = FontWeight.Bold,
+                                        fontSize = 14.sp
+                                    ),
+                                    color = Color.White,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Clip
+                                )
+                                Text(
+                                    text = state.errorMessage ?: state.displayArtist,
+                                    style = MaterialTheme.typography.bodySmall.copy(
+                                        fontSize = 12.sp
+                                    ),
+                                    color = if (state.errorMessage != null) Color(0xFFFF8F8F) else Color(0xFFBFC6D2),
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Clip
+                                )
+                            }
+                        }
+
+                        // Action buttons (Heart, Play/Pause, Next): horizontal positions stay fixed, 48.dp touch targets
+                        IconButton(
+                            onClick = onToggleFavorite,
+                            modifier = Modifier
+                                .minimumInteractiveComponentSize()
+                                .testTag("music_pill_favorite_button")
+                        ) {
+                            Icon(
+                                imageVector = if (isFavorite) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder,
+                                contentDescription = if (isFavorite) "Hapus dari favorit" else "Tambahkan ke favorit",
+                                tint = if (isFavorite) Color(0xFFFF5E7E) else Color.White,
+                                modifier = Modifier.size(21.dp)
+                            )
+                        }
+
+                        IconButton(
+                            onClick = onTogglePlayPause,
+                            modifier = Modifier
+                                .minimumInteractiveComponentSize()
+                                .testTag("music_pill_play_pause_button")
+                        ) {
+                            Icon(
+                                imageVector = if (state.isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
+                                contentDescription = if (state.isPlaying) "Jeda" else "Putar",
+                                tint = Color.White,
+                                modifier = Modifier.size(26.dp)
+                            )
+                        }
+
+                        IconButton(
+                            onClick = onNext,
+                            modifier = Modifier
+                                .minimumInteractiveComponentSize()
+                                .testTag("music_pill_next_button")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.FastForward,
+                                contentDescription = "Lagu berikutnya",
+                                tint = Color.White,
+                                modifier = Modifier.size(23.dp)
+                            )
+                        }
+                    }
                 }
             }
         }
@@ -458,7 +671,7 @@ fun FullMusicPlayerDialog(
                 Box(
                     modifier = Modifier
                         .size(180.dp)
-                        .gsapReveal(index = 0, slideYDp = 14.dp, startScale = 0.92f, durationMs = 380)
+                        .gsapReveal(index = 0, slideYDp = 18.dp, startScale = 0.94f)
                         .shadow(16.dp, RoundedCornerShape(24.dp), ambientColor = ambientColor.copy(alpha = 0.5f))
                         .clip(RoundedCornerShape(24.dp))
                         .background(
@@ -488,7 +701,7 @@ fun FullMusicPlayerDialog(
                 // Title & Artist
                 Column(
                     horizontalAlignment = Alignment.CenterHorizontally,
-                    modifier = Modifier.gsapReveal(index = 1, slideYDp = 10.dp, durationMs = 320, staggerMs = 30L)
+                    modifier = Modifier.gsapReveal(index = 1, slideYDp = 14.dp)
                 ) {
                     Text(
                         text = state.displayTitle,
@@ -509,7 +722,7 @@ fun FullMusicPlayerDialog(
                 }
 
                 // Progress slider & timestamps
-                Column(modifier = Modifier.fillMaxWidth().gsapReveal(index = 2, slideYDp = 10.dp, durationMs = 320, staggerMs = 30L)) {
+                Column(modifier = Modifier.fillMaxWidth().gsapReveal(index = 2, slideYDp = 14.dp)) {
                     Slider(
                         value = sliderValue,
                         onValueChange = {
@@ -547,7 +760,7 @@ fun FullMusicPlayerDialog(
 
                 // Playback controls row
                 Row(
-                    modifier = Modifier.fillMaxWidth().gsapReveal(index = 3, slideYDp = 10.dp, durationMs = 320, staggerMs = 30L),
+                    modifier = Modifier.fillMaxWidth().gsapReveal(index = 3, slideYDp = 14.dp),
                     horizontalArrangement = Arrangement.SpaceEvenly,
                     verticalAlignment = Alignment.CenterVertically
                 ) {

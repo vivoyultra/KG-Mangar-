@@ -1,5 +1,6 @@
 package com.example.ui.screens
 
+import android.content.Context
 import android.graphics.Matrix
 import android.graphics.SurfaceTexture
 import android.media.MediaPlayer
@@ -57,8 +58,10 @@ import com.example.ui.components.AdminReleaseDialog
 import com.example.ui.components.AppUpdateCard
 import com.example.ui.components.AppUpdateUiState
 import com.example.ui.components.GlassCard
+import com.example.ui.components.LocalBottomBarClearance
 import com.example.ui.theme.LocalGlassTokens
 import com.example.ui.theme.gsapReveal
+import com.example.ui.theme.gsapTextReveal
 
 @Composable
 fun AboutScreen(
@@ -88,7 +91,12 @@ fun AboutScreen(
             modifier = Modifier
                 .fillMaxSize()
                 .widthIn(max = 640.dp),
-            contentPadding = PaddingValues(start = 20.dp, end = 20.dp, top = 8.dp, bottom = 112.dp),
+            contentPadding = PaddingValues(
+                start = 20.dp,
+                end = 20.dp,
+                top = 8.dp,
+                bottom = LocalBottomBarClearance.current
+            ),
             verticalArrangement = Arrangement.spacedBy(18.dp)
         ) {
             item(key = "about_heading") {
@@ -96,7 +104,7 @@ fun AboutScreen(
                     text = stringResource(R.string.about_title),
                     style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold),
                     color = tokens.textPrimary,
-                    modifier = Modifier.gsapReveal(index = 0)
+                    modifier = Modifier.gsapTextReveal(index = 0)
                 )
             }
 
@@ -118,15 +126,15 @@ fun AboutScreen(
             item(key = "about_dev_banner") {
                 var startVideo by remember { mutableStateOf(false) }
                 LaunchedEffect(Unit) {
-                    // Wait for tab slide/fade to finish so decoder init never drops transition frames
-                    delay(260L)
+                    // Wait for cascading tab/banner animation to finish so decoder init never drops frames
+                    delay(420L)
                     startVideo = true
                 }
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
                         .height(252.dp)
-                        .gsapReveal(index = 2, slideYDp = 22.dp, startScale = 0.96f, durationMs = 500)
+                        .gsapReveal(index = 2, slideYDp = 20.dp, startScale = 0.968f)
                         .clip(RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp, bottomStart = 18.dp, bottomEnd = 18.dp))
                         .background(Color.Black)
                 ) {
@@ -208,7 +216,7 @@ fun AboutScreen(
                         fontWeight = FontWeight.ExtraBold
                     ),
                     color = tokens.textPrimary,
-                    modifier = Modifier.gsapReveal(index = 3)
+                    modifier = Modifier.gsapTextReveal(index = 3)
                 )
             }
             item(key = "about_desc_card") {
@@ -258,30 +266,22 @@ private fun LoopingVideoBackground(
 ) {
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
-    var mediaPlayerRef by remember { mutableStateOf<MediaPlayer?>(null) }
-    var surfaceRef by remember { mutableStateOf<Surface?>(null) }
+    val controller = remember(context, rawResId) {
+        LoopingVideoController(context, rawResId)
+    }
 
-    DisposableEffect(lifecycleOwner) {
+    DisposableEffect(lifecycleOwner, controller) {
         val observer = LifecycleEventObserver { _, event ->
             when (event) {
-                Lifecycle.Event.ON_PAUSE -> runCatching { mediaPlayerRef?.pause() }
-                Lifecycle.Event.ON_RESUME -> runCatching {
-                    val mp = mediaPlayerRef
-                    if (mp != null && !mp.isPlaying) mp.start()
-                }
+                Lifecycle.Event.ON_PAUSE -> controller.pause()
+                Lifecycle.Event.ON_RESUME -> controller.resume()
                 else -> Unit
             }
         }
         lifecycleOwner.lifecycle.addObserver(observer)
         onDispose {
             lifecycleOwner.lifecycle.removeObserver(observer)
-            runCatching {
-                mediaPlayerRef?.stop()
-                mediaPlayerRef?.release()
-                surfaceRef?.release()
-            }
-            mediaPlayerRef = null
-            surfaceRef = null
+            controller.release()
         }
     }
 
@@ -289,7 +289,6 @@ private fun LoopingVideoBackground(
         modifier = modifier,
         factory = { ctx ->
             TextureView(ctx).apply {
-                val textureView = this
                 isOpaque = false
                 surfaceTextureListener = object : TextureView.SurfaceTextureListener {
                     override fun onSurfaceTextureAvailable(
@@ -297,27 +296,11 @@ private fun LoopingVideoBackground(
                         width: Int,
                         height: Int
                     ) {
-                        val videoUri = Uri.parse("android.resource://${context.packageName}/$rawResId")
-                        runCatching {
-                            val videoSurface = Surface(surfaceTexture)
-                            surfaceRef = videoSurface
-                            val mp = MediaPlayer().apply {
-                                setDataSource(context, videoUri)
-                                setSurface(videoSurface)
-                                isLooping = true
-                                setVolume(0f, 0f)
-                                setOnPreparedListener { player ->
-                                    applyCenterCropTransform(
-                                        textureView = textureView,
-                                        videoWidth = player.videoWidth,
-                                        videoHeight = player.videoHeight
-                                    )
-                                    player.start()
-                                }
-                                prepareAsync()
-                            }
-                            mediaPlayerRef = mp
-                        }
+                        controller.attach(
+                            textureView = this@apply,
+                            surfaceTexture = surfaceTexture,
+                            lifecycle = lifecycleOwner.lifecycle
+                        )
                     }
 
                     override fun onSurfaceTextureSizeChanged(
@@ -325,26 +308,141 @@ private fun LoopingVideoBackground(
                         width: Int,
                         height: Int
                     ) {
-                        val mp = mediaPlayerRef ?: return
-                        applyCenterCropTransform(textureView, mp.videoWidth, mp.videoHeight)
+                        controller.updateTransform(this@apply)
                     }
 
                     override fun onSurfaceTextureDestroyed(surfaceTexture: SurfaceTexture): Boolean {
-                        runCatching {
-                            mediaPlayerRef?.stop()
-                            mediaPlayerRef?.release()
-                            surfaceRef?.release()
-                        }
-                        mediaPlayerRef = null
-                        surfaceRef = null
+                        controller.release()
                         return true
                     }
 
                     override fun onSurfaceTextureUpdated(surfaceTexture: SurfaceTexture) = Unit
                 }
             }
+        },
+        onRelease = { view ->
+            view.surfaceTextureListener = null
+            controller.release()
         }
     )
+}
+
+private class LoopingVideoController(
+    private val context: Context,
+    private val rawResId: Int
+) {
+    private var mediaPlayer: MediaPlayer? = null
+    private var surface: Surface? = null
+    private var isPrepared = false
+    private var isDisposed = false
+    private var videoWidth = 0
+    private var videoHeight = 0
+
+    fun attach(
+        textureView: TextureView,
+        surfaceTexture: SurfaceTexture,
+        lifecycle: Lifecycle
+    ) {
+        release()
+        isDisposed = false
+
+        val videoSurface = runCatching { Surface(surfaceTexture) }.getOrNull() ?: return
+        if (!videoSurface.isValid) {
+            runCatching { videoSurface.release() }
+            return
+        }
+        surface = videoSurface
+
+        val videoUri = Uri.parse("android.resource://${context.packageName}/$rawResId")
+        val mp = MediaPlayer()
+        mediaPlayer = mp
+
+        runCatching {
+            mp.setDataSource(context, videoUri)
+            mp.setSurface(videoSurface)
+            mp.isLooping = true
+            mp.setVolume(0f, 0f)
+            mp.setOnPreparedListener { player ->
+                if (isDisposed || mediaPlayer !== player || surface?.isValid != true) {
+                    release()
+                    return@setOnPreparedListener
+                }
+                isPrepared = true
+                videoWidth = player.videoWidth
+                videoHeight = player.videoHeight
+                applyCenterCropTransform(
+                    textureView = textureView,
+                    videoWidth = videoWidth,
+                    videoHeight = videoHeight
+                )
+                if (lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) {
+                    runCatching { player.start() }
+                }
+            }
+            mp.setOnErrorListener { player, _, _ ->
+                if (mediaPlayer === player) {
+                    release()
+                }
+                true
+            }
+            mp.prepareAsync()
+        }.onFailure {
+            release()
+        }
+    }
+
+    fun pause() {
+        val mp = mediaPlayer ?: return
+        if (!isPrepared) return
+        runCatching {
+            if (mp.isPlaying) mp.pause()
+        }
+    }
+
+    fun resume() {
+        val mp = mediaPlayer ?: return
+        if (!isPrepared || isDisposed || surface?.isValid != true) return
+        runCatching {
+            if (!mp.isPlaying) mp.start()
+        }
+    }
+
+    fun updateTransform(textureView: TextureView) {
+        if (!isPrepared || isDisposed) return
+        applyCenterCropTransform(textureView, videoWidth, videoHeight)
+    }
+
+    fun release() {
+        val wasPrepared = isPrepared
+        isDisposed = true
+        isPrepared = false
+        videoWidth = 0
+        videoHeight = 0
+
+        val mp = mediaPlayer
+        val surf = surface
+        mediaPlayer = null
+        surface = null
+
+        if (mp != null) {
+            runCatching { mp.setOnPreparedListener(null) }
+            runCatching { mp.setOnErrorListener(null) }
+            runCatching { mp.setOnVideoSizeChangedListener(null) }
+            if (wasPrepared) {
+                runCatching { if (mp.isPlaying) mp.pause() }
+            }
+            // Detach MediaPlayer producer from the Surface BufferQueue before teardown.
+            runCatching { mp.setSurface(null) }
+            if (wasPrepared) {
+                runCatching { mp.stop() }
+            }
+            runCatching { mp.reset() }
+            runCatching { mp.release() }
+        }
+        if (surf != null) {
+            runCatching { surf.release() }
+        }
+    }
 }
 
 private fun applyCenterCropTransform(

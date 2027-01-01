@@ -114,6 +114,7 @@ import com.example.ui.components.focusedGlassBorderBrush
 import com.example.ui.components.focusedGlassShadowColor
 import com.example.ui.components.focusedGlassSurfaceColor
 import com.example.ui.components.rememberFileContextMenuController
+import com.example.ui.components.LocalBottomBarClearance
 import com.example.ui.components.softEntrance
 import com.example.ui.theme.CatAmber
 import com.example.ui.theme.CatBlue
@@ -241,7 +242,7 @@ fun CategoryBrowserScreen(
             } else if (isGridMode || category == FileCategory.IMAGES) {
                 LazyVerticalGrid(
                     columns = GridCells.Adaptive(minSize = 148.dp),
-                    contentPadding = PaddingValues(start = 20.dp, end = 20.dp, top = 8.dp, bottom = 104.dp),
+                    contentPadding = PaddingValues(start = 20.dp, end = 20.dp, top = 8.dp, bottom = LocalBottomBarClearance.current),
                     horizontalArrangement = Arrangement.spacedBy(10.dp),
                     verticalArrangement = Arrangement.spacedBy(10.dp),
                     modifier = Modifier.fillMaxSize()
@@ -285,7 +286,7 @@ fun CategoryBrowserScreen(
                 }
             } else {
                 LazyColumn(
-                    contentPadding = PaddingValues(start = 20.dp, end = 20.dp, top = 8.dp, bottom = 104.dp),
+                    contentPadding = PaddingValues(start = 20.dp, end = 20.dp, top = 8.dp, bottom = LocalBottomBarClearance.current),
                     verticalArrangement = Arrangement.spacedBy(10.dp),
                     modifier = Modifier.fillMaxSize()
                 ) {

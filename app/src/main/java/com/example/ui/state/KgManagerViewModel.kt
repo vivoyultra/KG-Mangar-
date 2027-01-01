@@ -926,7 +926,7 @@ class KgManagerViewModel(application: Application) : AndroidViewModel(applicatio
         }
     }
 
-    // PIN Management
+    // Vault Security Management (PIN, Pola, Sidik Jari)
     fun setupVaultPin(pin: String) = viewModelScope.launch {
         prefsRepo.saveVaultPin(pin)
         _isVaultUnlocked.value = true
@@ -939,10 +939,37 @@ class KgManagerViewModel(application: Application) : AndroidViewModel(applicatio
         onResult(ok)
     }
 
-    fun resetVaultPin() = viewModelScope.launch {
-        prefsRepo.clearVaultPin()
+    fun setupVaultPattern(pattern: String) = viewModelScope.launch {
+        prefsRepo.saveVaultPattern(pattern)
+        _isVaultUnlocked.value = true
+        _messages.tryEmit("Pola Folder Aman berhasil disimpan")
+    }
+
+    fun verifyVaultPattern(pattern: String, onResult: (Boolean) -> Unit) = viewModelScope.launch {
+        val ok = prefsRepo.verifyVaultPattern(pattern)
+        if (ok) _isVaultUnlocked.value = true
+        onResult(ok)
+    }
+
+    fun setVaultLockType(type: com.example.data.model.VaultLockType) = viewModelScope.launch {
+        prefsRepo.setVaultLockType(type)
+    }
+
+    fun setVaultBiometricEnabled(enabled: Boolean) = viewModelScope.launch {
+        prefsRepo.setVaultBiometricEnabled(enabled)
+        _messages.tryEmit(
+            if (enabled) "Sidik jari Folder Aman diaktifkan" else "Sidik jari Folder Aman dinonaktifkan"
+        )
+    }
+
+    fun unlockVaultWithBiometric() {
+        _isVaultUnlocked.value = true
+    }
+
+    fun resetVaultSecurity() = viewModelScope.launch {
+        prefsRepo.clearVaultSecurity()
         _isVaultUnlocked.value = false
-        _messages.tryEmit("PIN Folder Aman direset")
+        _messages.tryEmit("Kunci Folder Aman direset")
     }
 
     // Categories (defaults to NEWEST_FIRST like a gallery app)

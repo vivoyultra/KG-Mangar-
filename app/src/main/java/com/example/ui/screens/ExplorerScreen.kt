@@ -94,6 +94,7 @@ import com.example.ui.theme.CatAmber
 import com.example.ui.theme.CatEmerald
 import com.example.ui.theme.CatRed
 import com.example.ui.theme.LocalGlassTokens
+import com.example.ui.components.LocalBottomBarClearance
 import com.example.ui.theme.gsapReveal
 import com.example.ui.theme.gsapScrollReveal
 
@@ -322,7 +323,7 @@ fun ExplorerScreen(
                         modifier = Modifier
                             .fillMaxWidth()
                             .padding(horizontal = 20.dp, vertical = 6.dp)
-                            .gsapReveal(index = 0, slideYDp = 12.dp, durationMs = 300),
+                            .gsapReveal(index = 0, slideYDp = 16.dp),
                         shape = RoundedCornerShape(18.dp),
                         contentPadding = 12.dp
                     ) {
@@ -360,7 +361,7 @@ fun ExplorerScreen(
                         modifier = Modifier
                             .fillMaxWidth()
                             .padding(horizontal = 20.dp, vertical = 6.dp)
-                            .gsapReveal(index = 0, slideYDp = 10.dp, durationMs = 280),
+                            .gsapReveal(index = 0, slideYDp = 14.dp),
                         shape = RoundedCornerShape(18.dp),
                         contentPadding = 6.dp
                     ) {
@@ -413,7 +414,7 @@ fun ExplorerScreen(
                     isGridMode -> {
                         LazyVerticalGrid(
                             columns = GridCells.Adaptive(minSize = 148.dp),
-                            contentPadding = PaddingValues(start = 20.dp, end = 20.dp, top = 8.dp, bottom = 112.dp),
+                            contentPadding = PaddingValues(start = 20.dp, end = 20.dp, top = 8.dp, bottom = LocalBottomBarClearance.current),
                             horizontalArrangement = Arrangement.spacedBy(10.dp),
                             verticalArrangement = Arrangement.spacedBy(10.dp),
                             modifier = Modifier.fillMaxSize()
@@ -443,7 +444,7 @@ fun ExplorerScreen(
                     }
                     else -> {
                         LazyColumn(
-                            contentPadding = PaddingValues(start = 20.dp, end = 20.dp, top = 8.dp, bottom = 112.dp),
+                            contentPadding = PaddingValues(start = 20.dp, end = 20.dp, top = 8.dp, bottom = LocalBottomBarClearance.current),
                             verticalArrangement = Arrangement.spacedBy(10.dp),
                             modifier = Modifier.fillMaxSize()
                         ) {

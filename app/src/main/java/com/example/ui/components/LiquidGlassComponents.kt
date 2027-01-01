@@ -1,13 +1,11 @@
 package com.example.ui.components
 
 import android.os.Build
+import android.os.SystemClock
 import android.view.WindowManager
-import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
-import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
@@ -39,6 +37,10 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.outlined.Folder
+import androidx.compose.material.icons.outlined.Home
+import androidx.compose.material.icons.outlined.Info
+import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material.icons.rounded.BrightnessAuto
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.DarkMode
@@ -59,7 +61,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
-import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -67,13 +69,22 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.drawWithCache
+import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.ClipOp
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.TransformOrigin
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.clipPath
+import androidx.compose.ui.graphics.drawscope.scale
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
@@ -84,6 +95,7 @@ import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.onClick
 import androidx.compose.ui.semantics.role
@@ -104,8 +116,11 @@ import androidx.compose.ui.window.DialogWindowProvider
 import androidx.compose.ui.window.Popup
 import androidx.compose.ui.window.PopupProperties
 import kotlin.math.abs
+import kotlin.math.exp
 import kotlin.math.roundToInt
-import kotlinx.coroutines.delay
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.launch
 import com.example.R
 import com.example.data.model.AppMotionLevel
@@ -125,10 +140,10 @@ import com.example.ui.theme.gsapTextReveal
 @Composable
 fun Modifier.softEntrance(index: Int = 0): Modifier = this.gsapReveal(
     index = index,
-    slideYDp = 12.dp,
-    startScale = 0.976f,
+    slideYDp = 18.dp,
+    startScale = 0.972f,
     durationMs = KgMotion.REVEAL_MS,
-    staggerMs = 18L
+    staggerMs = KgMotion.STAGGER_MS
 )
 
 @Composable
@@ -326,7 +341,7 @@ fun FocusedGlassDialog(
         val motionLevel = LocalMotionLevel.current
         val density = LocalDensity.current
         val slidePx = remember(density, motionLevel) {
-            with(density) { (12.dp * KgMotion.slideScaleFor(motionLevel)).toPx() }
+            with(density) { (18.dp * KgMotion.slideScaleFor(motionLevel)).toPx() }
         }
         val entrance = remember { Animatable(if (motionLevel == AppMotionLevel.OFF) 1f else 0f) }
         LaunchedEffect(motionLevel) {
@@ -337,7 +352,7 @@ fun FocusedGlassDialog(
                     targetValue = 1f,
                     animationSpec = tween(
                         durationMillis = KgMotion.durationFor(motionLevel, KgMotion.POPUP_MS),
-                        easing = KgMotion.ExpoOut
+                        easing = KgMotion.CascadeOut
                     )
                 )
             }
@@ -452,7 +467,7 @@ fun FocusedGlassDropdownMenu(
     ) {
         val motionLevel = LocalMotionLevel.current
         val liftPx = remember(density, motionLevel) {
-            with(density) { (10.dp * KgMotion.slideScaleFor(motionLevel)).toPx() }
+            with(density) { (12.dp * KgMotion.slideScaleFor(motionLevel)).toPx() }
         }
         val entrance = remember { Animatable(if (motionLevel == AppMotionLevel.OFF) 1f else 0f) }
         LaunchedEffect(motionLevel) {
@@ -462,8 +477,8 @@ fun FocusedGlassDropdownMenu(
                 entrance.animateTo(
                     targetValue = 1f,
                     animationSpec = tween(
-                        durationMillis = KgMotion.durationFor(motionLevel, 200),
-                        easing = KgMotion.ExpoOut
+                        durationMillis = KgMotion.durationFor(motionLevel, 350),
+                        easing = KgMotion.CascadeOut
                     )
                 )
             }
@@ -731,7 +746,9 @@ fun FloatingGlassNavBar(
     currentTab: NavTab,
     enableSlidingCapsule: Boolean,
     onSelectTab: (NavTab) -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    collapseProgress: () -> Float = { 0f },
+    onSearchClick: (() -> Unit)? = null
 ) {
     val tokens = LocalGlassTokens.current
     val haptic = LocalHapticFeedback.current
@@ -739,319 +756,705 @@ fun FloatingGlassNavBar(
     val scope = rememberCoroutineScope()
     val tabs = NavTab.entries
     val selectedIndex = tabs.indexOf(currentTab).coerceAtLeast(0)
+    val motionLevel = LocalMotionLevel.current
 
-    // Gesture state for Liquid Glass elastic press-and-scrub capsule
-    // Separate quick taps (smooth glide) from hold/drag (symmetrical floating lens swell)
-    var isFloating by remember { mutableStateOf(false) }
-    var isDragging by remember { mutableStateOf(false) }
-    var hoveredIndex by remember { mutableIntStateOf(selectedIndex) }
-    val capsuleOffsetAnim = remember { Animatable(0f) }
-    var didInitOffset by remember { mutableStateOf(false) }
+    // Pure GPU-driven animation state (read ONLY inside graphicsLayer/draw lambdas => 0 recompositions/frame)
+    val capsuleCenterAnim = remember { Animatable(0f) }
+    val liftAnim = remember { Animatable(0f) }
+    val edgePullAnim = remember { Animatable(0f) }
+    val isScrubbingState = remember { mutableStateOf(false) }
+    val dragCenterXState = remember { mutableFloatStateOf(0f) }
+    val dragPullXState = remember { mutableFloatStateOf(0f) }
+    var didInitCenter by remember { mutableStateOf(false) }
+    var gestureToken by remember { mutableLongStateOf(0L) }
+    var activeGestureJob by remember { mutableStateOf<Job?>(null) }
 
-    if (!isFloating && hoveredIndex != selectedIndex) {
-        hoveredIndex = selectedIndex
-    }
+    val baseClipPath = remember { Path() }
+    val activeClipPath = remember { Path() }
+    val refractionEffect = rememberCapsuleRefractionEffect()
 
-    // Read animated values STRICTLY inside graphicsLayer { } lambdas so the bar NEVER recomposes per frame!
-    val barScaleState = animateFloatAsState(
-        targetValue = if (isFloating && enableSlidingCapsule) 1.02f else 1f,
-        animationSpec = spring(dampingRatio = 0.78f, stiffness = Spring.StiffnessMedium),
-        label = "pill_bar_scale"
-    )
-    val capsuleScaleXState = animateFloatAsState(
-        targetValue = if (isFloating && enableSlidingCapsule) 1.15f else 1f,
-        animationSpec = spring(dampingRatio = 0.72f, stiffness = Spring.StiffnessMediumLow),
-        label = "capsule_scale_x"
-    )
-    val capsuleScaleYState = animateFloatAsState(
-        targetValue = if (isFloating && enableSlidingCapsule) 1.32f else 1f,
-        animationSpec = spring(dampingRatio = 0.72f, stiffness = Spring.StiffnessMediumLow),
-        label = "capsule_scale_y"
-    )
-    val lensAlphaState = animateFloatAsState(
-        targetValue = if (isFloating && enableSlidingCapsule) 1f else 0f,
-        animationSpec = tween(durationMillis = 150, easing = FastOutSlowInEasing),
-        label = "capsule_lens_alpha"
-    )
-
-    // Pre-cached shapes & brushes (0 allocations during slide/drag frames!)
-    val trackShape = remember { RoundedCornerShape(34.dp) }
-    val capsuleShape = remember { RoundedCornerShape(30.dp) }
-    val innerRimShape = remember { RoundedCornerShape(28.5.dp) }
-    val trackBorder = remember(tokens.pillBarBorder) { BorderStroke(1.dp, tokens.pillBarBorder) }
-    val lensFillBrush = remember {
-        Brush.verticalGradient(
-            colors = listOf(Color(0x12FFFFFF), Color.Transparent, Color(0x0EFFFFFF))
-        )
+    val innerPaddingDp = 5.dp
+    val innerPaddingPx = remember(density) { with(density) { innerPaddingDp.toPx() } }
+    val restInsetPx = remember(density) { with(density) { 4.dp.toPx() } }
+    val maxPullPx = remember(density) { with(density) { 2.dp.toPx() } }
+    val iconRecenterYPx = remember(density) { with(density) { 8.dp.toPx() } }
+    val borderStrokePx = remember(density) { with(density) { 1.dp.toPx() } }
+    val restBorderPx = remember(density) { with(density) { 1.0.dp.toPx() } }
+    val liftedBorderPx = remember(density) { with(density) { 1.4.dp.toPx() } }
+    val innerRimPx = remember(density) { with(density) { 0.7.dp.toPx() } }
+    val innerRimInsetPx = remember(density) { with(density) { 1.6.dp.toPx() } }
+    val maxRefractionPx = remember(density) { with(density) { 3.2.dp.toPx() } }
+    val trackShadowColor = remember(tokens.isDark) {
+        if (tokens.isDark) Color(0x40000000) else Color(0x260E1B3A)
     }
-    val lensBorderBrush = remember {
-        Brush.verticalGradient(
-            colors = listOf(Color(0xFAFFFFFF), Color(0x4DFFFFFF), Color(0xE0FFFFFF))
-        )
+    val outlinedIcons = remember {
+        tabs.map { tab ->
+            when (tab) {
+                NavTab.HOME -> Icons.Outlined.Home
+                NavTab.FILES -> Icons.Outlined.Folder
+                NavTab.SETTINGS -> Icons.Outlined.Settings
+                NavTab.ABOUT -> Icons.Outlined.Info
+            }
+        }
     }
-    val innerRimBrush = remember {
-        Brush.verticalGradient(
-            colors = listOf(Color(0x8CFFFFFF), Color.Transparent, Color(0x47FFFFFF))
-        )
+    val filledIcons = remember {
+        tabs.map { tab ->
+            when (tab) {
+                NavTab.HOME -> Icons.Rounded.Home
+                NavTab.FILES -> Icons.Rounded.Folder
+                NavTab.SETTINGS -> Icons.Rounded.Settings
+                NavTab.ABOUT -> Icons.Rounded.Info
+            }
+        }
     }
-    val swellOffsetPx = remember(density) { with(density) { (-1.5).dp.toPx() } }
 
     Box(
         modifier = modifier
             .fillMaxWidth()
             .navigationBarsPadding()
-            .padding(horizontal = 24.dp, vertical = 16.dp),
+            .padding(horizontal = DockMetrics.HorizontalPadding)
+            .padding(bottom = DockMetrics.NavBottomMargin),
         contentAlignment = Alignment.Center
     ) {
         BoxWithConstraints(
             modifier = Modifier
-                .widthIn(max = 420.dp)
+                .widthIn(max = DockMetrics.MaxWidth)
                 .fillMaxWidth()
-                .height(66.dp)
-                .graphicsLayer {
-                    val s = barScaleState.value
-                    scaleX = s
-                    scaleY = s
-                }
+                .height(DockMetrics.NavHeight)
         ) {
-            val innerPaddingPx = remember(density) { with(density) { 5.dp.toPx() } }
-            val trackWidthPx = with(density) { maxWidth.toPx() } - innerPaddingPx * 2f
-            val tabWidthDp = (maxWidth - 10.dp) / tabs.size
+            val totalWidthPx = with(density) { maxWidth.toPx() }
+            val navHeightPx = with(density) { DockMetrics.NavHeight.toPx() }
+            val trackHeightPx = (navHeightPx - innerPaddingPx * 2f).coerceAtLeast(1f)
+            val searchSizePx = with(density) { DockMetrics.SearchButtonSize.toPx() }
+            val searchGapPx = with(density) { DockMetrics.SearchButtonGap.toPx() }
+            val hasSearch = onSearchClick != null
+            val navFullWidthDp = if (hasSearch) {
+                maxWidth - DockMetrics.SearchButtonSize - DockMetrics.SearchButtonGap
+            } else {
+                maxWidth
+            }
+            val navFullWidthPx = if (hasSearch) {
+                (totalWidthPx - searchSizePx - searchGapPx).coerceAtLeast(navHeightPx)
+            } else {
+                totalWidthPx.coerceAtLeast(navHeightPx)
+            }
+            val collapsedWidthPx = navHeightPx.coerceAtMost(navFullWidthPx)
+            val shrinkDeltaPx = (navFullWidthPx - collapsedWidthPx).coerceAtLeast(0f)
+
+            val trackWidthPx = (navFullWidthPx - innerPaddingPx * 2f).coerceAtLeast(1f)
             val tabWidthPx = (trackWidthPx / tabs.size).coerceAtLeast(1f)
-            val maxOffsetPx = (trackWidthPx - tabWidthPx).coerceAtLeast(0f)
+            val minCenterX = tabWidthPx / 2f
+            val maxCenterX = (trackWidthPx - tabWidthPx / 2f).coerceAtLeast(minCenterX)
 
-            // Resting glass track background (separate sibling so floating capsule can pop past BOTH edges)
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .shadow(
-                        elevation = 8.dp,
-                        shape = trackShape,
-                        ambientColor = Color(0x280E1B3A),
-                        spotColor = Color(0x280E1B3A)
-                    )
-                    .clip(trackShape)
-                    .background(tokens.pillBarBackground)
-                    .border(trackBorder, trackShape)
-            )
+            // Home icon slides from its resting center to the center of the collapsed 1-button capsule
+            val homeCenterStartPx = innerPaddingPx + tabWidthPx / 2f
+            val homeCenterEndPx = collapsedWidthPx / 2f
+            val homeShiftXPx = homeCenterEndPx - homeCenterStartPx
 
-            val motionLevel = LocalMotionLevel.current
-            val restOffsetPx = selectedIndex * tabWidthPx
-            LaunchedEffect(restOffsetPx, enableSlidingCapsule, isFloating, tabWidthPx, motionLevel) {
-                if (!didInitOffset || !enableSlidingCapsule || motionLevel == AppMotionLevel.OFF) {
-                    capsuleOffsetAnim.snapTo(restOffsetPx)
-                    didInitOffset = true
-                } else if (!isFloating) {
-                    // Single source of truth for silky GSAP Expo/Power tap-only capsule glide
-                    capsuleOffsetAnim.animateTo(
-                        targetValue = restOffsetPx,
-                        animationSpec = if (motionLevel == AppMotionLevel.SMOOTH) {
-                            tween(durationMillis = 220, easing = KgMotion.Power3Out)
-                        } else {
-                            spring(dampingRatio = 0.78f, stiffness = 340f)
-                        }
+            val restCenterX = (selectedIndex * tabWidthPx + tabWidthPx / 2f).coerceIn(minCenterX, maxCenterX)
+            LaunchedEffect(restCenterX, enableSlidingCapsule, tabWidthPx, motionLevel) {
+                if (!didInitCenter || !enableSlidingCapsule || motionLevel == AppMotionLevel.OFF) {
+                    capsuleCenterAnim.snapTo(restCenterX)
+                    didInitCenter = true
+                } else if (activeGestureJob?.isActive != true && abs(capsuleCenterAnim.value - restCenterX) > 1f) {
+                    capsuleCenterAnim.animateTo(
+                        targetValue = restCenterX,
+                        animationSpec = tween(durationMillis = 180, easing = CapsuleEaseOut)
                     )
                 }
             }
 
-            // Interactive layer (no clipping so inflated symmetrical Liquid Glass lens floats freely)
+            // Shrinking Liquid Glass Navigation Capsule (unclipped so lifted capsule protrudes above & below)
             Box(
                 modifier = Modifier
-                    .fillMaxSize()
-                    .padding(5.dp)
-                    .pointerInput(enableSlidingCapsule, tabs.size, tabWidthPx, maxOffsetPx) {
-                        val touchSlop = viewConfiguration.touchSlop
-                        awaitEachGesture {
-                            val down = awaitFirstDown(requireUnconsumed = false)
-                            val downX = down.position.x.coerceIn(0f, trackWidthPx)
-                            val downIndex = (downX / tabWidthPx).toInt().coerceIn(0, tabs.lastIndex)
-                            var movedBeyondSlop = false
-                            var activeHover = downIndex
-                            var activatedFloat = false
+                    .align(Alignment.CenterStart)
+                    .width(navFullWidthDp)
+                    .height(DockMetrics.NavHeight)
+                    .graphicsLayer {
+                        val p = collapseProgress().coerceIn(0f, 1f)
+                        val lift = if (enableSlidingCapsule && p <= 0.01f) liftAnim.value else 0f
+                        val s = 1f + 0.04f * lift
+                        scaleX = s
+                        scaleY = s
+                        translationX = if (p <= 0.01f) {
+                            if (isScrubbingState.value) dragPullXState.floatValue else edgePullAnim.value
+                        } else 0f
+                        transformOrigin = if (p <= 0.01f) {
+                            TransformOrigin(0.5f, 0.5f)
+                        } else {
+                            TransformOrigin(0f, 0.5f)
+                        }
+                        // Fade out behind the mini player at the very end so there is no double border
+                        alpha = 1f - ((p - 0.88f) / 0.12f).coerceIn(0f, 1f)
+                    }
+                    .drawBehind {
+                        val p = collapseProgress().coerceIn(0f, 1f)
+                        val lift = if (enableSlidingCapsule && p <= 0.01f) liftAnim.value else 0f
+                        val currentW = navFullWidthPx - shrinkDeltaPx * p
+                        val corner = CornerRadius(size.height / 2f, size.height / 2f)
+                        // Subtle shadow under the pill bar
+                        drawRoundRect(
+                            color = trackShadowColor.copy(alpha = trackShadowColor.alpha * (1f - p * 0.45f)),
+                            topLeft = Offset(0f, with(density) { 3.dp.toPx() }),
+                            size = Size(currentW, size.height),
+                            cornerRadius = corner
+                        )
+                        drawRoundRect(
+                            color = tokens.pillBarBackground,
+                            topLeft = Offset.Zero,
+                            size = Size(currentW, size.height),
+                            cornerRadius = corner
+                        )
+                        // Brighten bar surface subtly while the capsule is lifted
+                        if (lift > 0.01f) {
+                            val brightenAlpha = (if (tokens.isDark) 0.09f else 0.14f) * lift
+                            drawRoundRect(
+                                color = Color.White.copy(alpha = brightenAlpha),
+                                topLeft = Offset.Zero,
+                                size = Size(currentW, size.height),
+                                cornerRadius = corner
+                            )
+                        }
+                        val halfStroke = borderStrokePx / 2f
+                        drawRoundRect(
+                            color = if (lift > 0.01f) {
+                                tokens.pillBarBorder.copy(
+                                    alpha = (tokens.pillBarBorder.alpha + 0.18f * lift).coerceAtMost(1f)
+                                )
+                            } else {
+                                tokens.pillBarBorder
+                            },
+                            topLeft = Offset(halfStroke, halfStroke),
+                            size = Size(
+                                (currentW - borderStrokePx).coerceAtLeast(0f),
+                                (size.height - borderStrokePx).coerceAtLeast(0f)
+                            ),
+                            cornerRadius = CornerRadius(
+                                (size.height - borderStrokePx) / 2f,
+                                (size.height - borderStrokePx) / 2f
+                            ),
+                            style = Stroke(width = borderStrokePx)
+                        )
+                    }
+            ) {
+                // Interactive track (gestures disabled when collapsed/collapsing due to scroll)
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(innerPaddingDp)
+                        .pointerInput(enableSlidingCapsule, tabs.size, tabWidthPx, minCenterX, maxCenterX, maxPullPx, motionLevel) {
+                            val touchSlop = viewConfiguration.touchSlop
+                            awaitEachGesture {
+                                if (collapseProgress() > 0.01f) return@awaitEachGesture
+                                val down = awaitFirstDown(requireUnconsumed = false)
+                                val downX = down.position.x
+                                val downTabIndex = ((downX - tabWidthPx / 2f) / tabWidthPx)
+                                    .roundToInt()
+                                    .coerceIn(0, tabs.lastIndex)
 
-                            // Delay float inflation (~175ms) so normal quick taps never trigger jittery hold swell
-                            val holdJob = if (enableSlidingCapsule) {
-                                scope.launch {
-                                    delay(175L)
-                                    if (!activatedFloat) {
-                                        activatedFloat = true
-                                        isFloating = true
-                                        hoveredIndex = downIndex
-                                        capsuleOffsetAnim.animateTo(
-                                            targetValue = (downIndex * tabWidthPx).coerceIn(0f, maxOffsetPx),
-                                            animationSpec = spring(dampingRatio = 0.84f, stiffness = 620f)
-                                        )
-                                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                if (!enableSlidingCapsule || motionLevel == AppMotionLevel.OFF) {
+                                    var cancelled = false
+                                    while (true) {
+                                        val event = awaitPointerEvent()
+                                        val change = event.changes.firstOrNull { it.id == down.id }
+                                            ?: event.changes.firstOrNull()
+                                        if (change == null) {
+                                            cancelled = true
+                                            break
+                                        }
+                                        if (!change.pressed) break
+                                        if (abs(change.position.x - downX) > touchSlop) cancelled = true
                                     }
+                                    if (!cancelled && collapseProgress() <= 0.01f) {
+                                        onSelectTab(tabs[downTabIndex])
+                                    }
+                                    return@awaitEachGesture
                                 }
-                            } else null
 
-                            try {
-                                var pointerUp = false
-                                while (!pointerUp) {
-                                    val event = awaitPointerEvent()
-                                    val change = event.changes.firstOrNull { it.id == down.id }
-                                        ?: event.changes.firstOrNull()
-                                    if (change == null || !change.pressed) {
-                                        pointerUp = true
-                                        break
-                                    }
-                                    val moveX = change.position.x.coerceIn(0f, trackWidthPx)
-                                    if (!movedBeyondSlop && abs(change.position.x - down.position.x) > touchSlop) {
-                                        movedBeyondSlop = true
-                                        holdJob?.cancel()
-                                        if (enableSlidingCapsule) {
-                                            activatedFloat = true
-                                            isFloating = true
+                                val myToken = ++gestureToken
+                                activeGestureJob?.cancel()
+                                val pressStartMs = SystemClock.uptimeMillis()
+                                var isDragging = false
+                                var lastHoverTab = downTabIndex
+                                var abortedByCollapse = false
+
+                                // 1. PRESS: Lift capsule immediately (160ms ease-out => 1.37x capsule, 1.04x bar)
+                                activeGestureJob = scope.launch {
+                                    liftAnim.animateTo(
+                                        targetValue = 1f,
+                                        animationSpec = tween(durationMillis = 160, easing = CapsuleEaseOut)
+                                    )
+                                }
+                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+
+                                try {
+                                    while (true) {
+                                        val event = awaitPointerEvent()
+                                        if (collapseProgress() > 0.01f) {
+                                            abortedByCollapse = true
+                                            break
+                                        }
+                                        val change = event.changes.firstOrNull { it.id == down.id }
+                                            ?: event.changes.firstOrNull()
+                                        if (change == null || !change.pressed) break
+
+                                        val pointerX = change.position.x
+                                        if (!isDragging && abs(pointerX - downX) > touchSlop) {
                                             isDragging = true
-                                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                         }
-                                    }
-                                    if (enableSlidingCapsule && (activatedFloat || movedBeyondSlop)) {
-                                        val nextOffset = (moveX - tabWidthPx / 2f).coerceIn(0f, maxOffsetPx)
-                                        scope.launch { capsuleOffsetAnim.snapTo(nextOffset) }
-                                        val nextHover = (moveX / tabWidthPx).toInt().coerceIn(0, tabs.lastIndex)
-                                        if (nextHover != activeHover) {
-                                            activeHover = nextHover
-                                            hoveredIndex = nextHover
-                                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                        }
-                                        if (movedBeyondSlop) {
+
+                                        if (isDragging) {
+                                            // 2. DRAG: 1:1 with finger X, zero delay or smoothing (no coroutine dispatch)
+                                            val clampedCenter = pointerX.coerceIn(minCenterX, maxCenterX)
+                                            dragCenterXState.floatValue = clampedCenter
+                                            isScrubbingState.value = true
+
+                                            // Rubber-band edge pull (~2 dp max) when pulling past first/last tab center
+                                            val overscroll = when {
+                                                pointerX < minCenterX -> pointerX - minCenterX
+                                                pointerX > maxCenterX -> pointerX - maxCenterX
+                                                else -> 0f
+                                            }
+                                            val pullTarget = if (overscroll != 0f) {
+                                                val sign = if (overscroll < 0f) -1f else 1f
+                                                sign * maxPullPx * (1f - exp(-abs(overscroll) / (tabWidthPx * 0.55f)))
+                                            } else {
+                                                0f
+                                            }
+                                            dragPullXState.floatValue = pullTarget
+
+                                            val hoverTab = ((clampedCenter - tabWidthPx / 2f) / tabWidthPx)
+                                                .roundToInt()
+                                                .coerceIn(0, tabs.lastIndex)
+                                            if (hoverTab != lastHoverTab) {
+                                                lastHoverTab = hoverTab
+                                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                            }
                                             change.consume()
                                         }
                                     }
-                                }
-                                holdJob?.cancel()
-                                val targetIndex = if (enableSlidingCapsule && movedBeyondSlop) activeHover else downIndex
-                                onSelectTab(tabs[targetIndex])
-                                // Only animate settle directly when releasing from drag/hold on the SAME tab
-                                if (enableSlidingCapsule && activatedFloat && targetIndex == selectedIndex) {
-                                    scope.launch {
-                                        capsuleOffsetAnim.animateTo(
-                                            targetValue = (targetIndex * tabWidthPx).coerceIn(0f, maxOffsetPx),
-                                            animationSpec = spring(dampingRatio = 0.78f, stiffness = 340f)
-                                        )
+                                } finally {
+                                    if (abortedByCollapse) {
+                                        isScrubbingState.value = false
+                                        dragPullXState.floatValue = 0f
+                                        activeGestureJob?.cancel()
+                                        activeGestureJob = scope.launch(start = CoroutineStart.UNDISPATCHED) {
+                                            liftAnim.snapTo(0f)
+                                            edgePullAnim.snapTo(0f)
+                                            capsuleCenterAnim.snapTo(restCenterX)
+                                        }
+                                    } else {
+                                        val releaseCenterX = if (isDragging) {
+                                            dragCenterXState.floatValue
+                                        } else {
+                                            capsuleCenterAnim.value
+                                        }
+                                        val releasePullX = if (isDragging) dragPullXState.floatValue else edgePullAnim.value
+                                        val targetTabIndex = if (isDragging) {
+                                            ((releaseCenterX - tabWidthPx / 2f) / tabWidthPx)
+                                                .roundToInt()
+                                                .coerceIn(0, tabs.lastIndex)
+                                        } else {
+                                            downTabIndex
+                                        }
+                                        val targetCenterX = (targetTabIndex * tabWidthPx + tabWidthPx / 2f)
+                                            .coerceIn(minCenterX, maxCenterX)
+                                        val elapsedMs = (SystemClock.uptimeMillis() - pressStartMs).coerceAtLeast(0L)
+
+                                        activeGestureJob?.cancel()
+                                        activeGestureJob = scope.launch(start = CoroutineStart.UNDISPATCHED) {
+                                            try {
+                                                if (isDragging) {
+                                                    capsuleCenterAnim.snapTo(releaseCenterX)
+                                                    edgePullAnim.snapTo(releasePullX)
+                                                    isScrubbingState.value = false
+                                                    // 3. RELEASE: glide to nearest tab + shrink in 150ms, no bounce
+                                                    coroutineScope {
+                                                        launch {
+                                                            edgePullAnim.animateTo(
+                                                                targetValue = 0f,
+                                                                animationSpec = tween(150, easing = CapsuleEaseOut)
+                                                            )
+                                                        }
+                                                        launch {
+                                                            capsuleCenterAnim.animateTo(
+                                                                targetValue = targetCenterX,
+                                                                animationSpec = tween(150, easing = CapsuleEaseOut)
+                                                            )
+                                                        }
+                                                        launch {
+                                                            liftAnim.animateTo(
+                                                                targetValue = 0f,
+                                                                animationSpec = tween(150, easing = CapsuleEaseOut)
+                                                            )
+                                                        }
+                                                    }
+                                                } else {
+                                                    // 4. TAP: lift (~140ms total), glide (100ms), land (150ms) => ~390ms total
+                                                    val remainingLiftMs = (140L - elapsedMs).toInt().coerceIn(0, 140)
+                                                    if (remainingLiftMs > 0 || liftAnim.value < 0.99f) {
+                                                        liftAnim.animateTo(
+                                                            targetValue = 1f,
+                                                            animationSpec = tween(
+                                                                durationMillis = remainingLiftMs.coerceAtLeast(45),
+                                                                easing = CapsuleEaseOut
+                                                            )
+                                                        )
+                                                    }
+                                                    if (abs(capsuleCenterAnim.value - targetCenterX) > 1f) {
+                                                        capsuleCenterAnim.animateTo(
+                                                            targetValue = targetCenterX,
+                                                            animationSpec = tween(100, easing = CapsuleEaseOut)
+                                                        )
+                                                    }
+                                                    edgePullAnim.snapTo(0f)
+                                                    liftAnim.animateTo(
+                                                        targetValue = 0f,
+                                                        animationSpec = tween(150, easing = CapsuleEaseOut)
+                                                    )
+                                                }
+                                                // Switch page AFTER settling (100ms crossfade in MainActivity)
+                                                if (gestureToken == myToken && collapseProgress() <= 0.01f) {
+                                                    onSelectTab(tabs[targetTabIndex])
+                                                }
+                                            } finally {
+                                                if (gestureToken == myToken) {
+                                                    activeGestureJob = null
+                                                }
+                                            }
+                                        }
                                     }
                                 }
-                            } finally {
-                                holdJob?.cancel()
-                                isFloating = false
-                                isDragging = false
                             }
                         }
-                    }
-            ) {
-                // Active / Floating Crystal-Clear Transparent Lens Capsule (100% GPU-only movement & fluid stretch!)
-                val isLensActive = isFloating && enableSlidingCapsule
-                Box(
-                    modifier = Modifier
-                        .width(tabWidthDp)
-                        .fillMaxHeight()
-                        .graphicsLayer {
-                            val currentX = if (enableSlidingCapsule) capsuleOffsetAnim.value else restOffsetPx
-                            val travelFrac = if (enableSlidingCapsule && !isFloating && tabWidthPx > 0f) {
-                                (abs(restOffsetPx - currentX) / tabWidthPx).coerceIn(0f, 1f)
-                            } else 0f
-                            val glideStretchX = 1f + travelFrac * 0.08f
-                            val glideCompressY = 1f - travelFrac * 0.03f
-                            translationX = currentX
-                            scaleX = capsuleScaleXState.value * glideStretchX
-                            scaleY = capsuleScaleYState.value * glideCompressY
-                            translationY = 0f
-                            shadowElevation = 0f
-                            shape = capsuleShape
-                            clip = true
-                        }
-                        .background(if (isLensActive) lensFillBrush else tokens.capsuleRestFillBrush)
-                        .border(
-                            width = if (isLensActive) 1.5.dp else 1.1.dp,
-                            brush = if (isLensActive) lensBorderBrush else tokens.capsuleRestBorderBrush,
-                            shape = capsuleShape
-                        )
                 ) {
-                    // Thin razor-sharp inner optical edge line (alpha driven purely in GPU layer!)
-                    Box(
+                    // 1) Capsule body fill (sits behind active icons, fades out cleanly by p = 0.30)
+                    Spacer(
                         modifier = Modifier
                             .fillMaxSize()
-                            .padding(1.5.dp)
-                            .graphicsLayer {
-                                alpha = lensAlphaState.value
-                            }
-                            .border(
-                                width = 0.6.dp,
-                                brush = innerRimBrush,
-                                shape = innerRimShape
-                            )
-                    )
-                }
-
-                // Tab icons & labels row
-                Row(modifier = Modifier.fillMaxSize()) {
-                    tabs.forEachIndexed { index, tab ->
-                        val visualActiveIndex = if (isFloating && enableSlidingCapsule) hoveredIndex else selectedIndex
-                        val isHighlighted = index == visualActiveIndex
-                        val contentColor by animateColorAsState(
-                            targetValue = if (isHighlighted) Color.White else tokens.pillInactiveContent,
-                            animationSpec = spring(stiffness = Spring.StiffnessMedium),
-                            label = "tab_content_color"
-                        )
-                        val shouldSwell = isHighlighted && isFloating && !isDragging && enableSlidingCapsule
-                        val itemScaleState = animateFloatAsState(
-                            targetValue = if (shouldSwell) 1.12f else 1f,
-                            animationSpec = spring(dampingRatio = 0.65f, stiffness = Spring.StiffnessMedium),
-                            label = "tab_item_scale"
-                        )
-
-                        val icon = when (tab) {
-                            NavTab.HOME -> Icons.Rounded.Home
-                            NavTab.FILES -> Icons.Rounded.Folder
-                            NavTab.SETTINGS -> Icons.Rounded.Settings
-                            NavTab.ABOUT -> Icons.Rounded.Info
-                        }
-                        Box(
-                            modifier = Modifier
-                                .weight(1f)
-                                .fillMaxHeight()
-                                .testTag("nav_tab_${tab.name.lowercase()}")
-                                .semantics {
-                                    role = Role.Tab
-                                    selected = index == selectedIndex
-                                    onClick(label = tab.label) {
-                                        onSelectTab(tab)
-                                        true
-                                    }
-                                },
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Column(
-                                horizontalAlignment = Alignment.CenterHorizontally,
-                                verticalArrangement = Arrangement.Center,
-                                modifier = Modifier.graphicsLayer {
-                                    val s = itemScaleState.value
-                                    scaleX = s
-                                    scaleY = s
-                                    translationY = if (shouldSwell) swellOffsetPx else 0f
+                            .drawBehind {
+                                val p = collapseProgress().coerceIn(0f, 1f)
+                                val capsuleAlpha = (1f - p / 0.30f).coerceIn(0f, 1f)
+                                if (capsuleAlpha <= 0.005f) return@drawBehind
+                                val lift = if (enableSlidingCapsule && p <= 0.01f) liftAnim.value else 0f
+                                val cx = when {
+                                    !enableSlidingCapsule -> restCenterX
+                                    isScrubbingState.value -> dragCenterXState.floatValue
+                                    else -> capsuleCenterAnim.value
                                 }
+                                val metrics = computeCapsuleMetrics(
+                                    centerX = cx,
+                                    trackHeightPx = size.height,
+                                    tabWidthPx = tabWidthPx,
+                                    restInsetPx = restInsetPx,
+                                    lift = lift
+                                )
+                                drawLiquidGlassCapsuleFill(
+                                    m = metrics,
+                                    lift = lift,
+                                    alpha = capsuleAlpha,
+                                    tokens = tokens,
+                                    shadowColor = trackShadowColor
+                                )
+                            }
+                    )
+
+                    // 2) BASE LAYER: Outlined icons + regular labels, clipped strictly OUTSIDE the capsule
+                    Row(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .drawWithContent {
+                                val p = collapseProgress().coerceIn(0f, 1f)
+                                if (p <= 0.01f) {
+                                    val lift = if (enableSlidingCapsule) liftAnim.value else 0f
+                                    val cx = when {
+                                        !enableSlidingCapsule -> restCenterX
+                                        isScrubbingState.value -> dragCenterXState.floatValue
+                                        else -> capsuleCenterAnim.value
+                                    }
+                                    val metrics = computeCapsuleMetrics(
+                                        centerX = cx,
+                                        trackHeightPx = size.height,
+                                        tabWidthPx = tabWidthPx,
+                                        restInsetPx = restInsetPx,
+                                        lift = lift
+                                    )
+                                    writeCapsulePath(baseClipPath, metrics)
+                                    clipPath(path = baseClipPath, clipOp = ClipOp.Difference) {
+                                        this@drawWithContent.drawContent()
+                                    }
+                                } else {
+                                    this@drawWithContent.drawContent()
+                                }
+                            }
+                    ) {
+                        tabs.forEachIndexed { index, tab ->
+                            Box(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .fillMaxHeight()
+                                    .testTag("nav_tab_${tab.name.lowercase()}")
+                                    .semantics {
+                                        role = Role.Tab
+                                        selected = index == selectedIndex
+                                        onClick(label = tab.label) {
+                                            if (collapseProgress() <= 0.01f) {
+                                                onSelectTab(tab)
+                                                true
+                                            } else false
+                                        }
+                                    },
+                                contentAlignment = Alignment.Center
                             ) {
-                                Icon(
-                                    imageVector = icon,
-                                    contentDescription = tab.label,
-                                    tint = contentColor,
-                                    modifier = Modifier.size(22.dp)
-                                )
-                                Spacer(Modifier.height(2.dp))
-                                Text(
-                                    text = tab.label,
-                                    style = MaterialTheme.typography.labelMedium.copy(
-                                        fontWeight = if (isHighlighted) FontWeight.Bold else FontWeight.Medium
-                                    ),
-                                    color = contentColor,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
+                                Column(
+                                    horizontalAlignment = Alignment.CenterHorizontally,
+                                    verticalArrangement = Arrangement.Center
+                                ) {
+                                    Icon(
+                                        imageVector = outlinedIcons[index],
+                                        contentDescription = tab.label,
+                                        tint = tokens.pillInactiveContent,
+                                        modifier = Modifier
+                                            .size(22.dp)
+                                            .graphicsLayer {
+                                                val p = collapseProgress().coerceIn(0f, 1f)
+                                                if (index == 0) {
+                                                    translationX = homeShiftXPx * p
+                                                    translationY = iconRecenterYPx * (p / 0.45f).coerceIn(0f, 1f)
+                                                    alpha = 1f - ((p - 0.55f) / 0.25f).coerceIn(0f, 1f)
+                                                } else {
+                                                    alpha = (1f - p / 0.45f).coerceIn(0f, 1f)
+                                                }
+                                            }
+                                    )
+                                    Spacer(Modifier.height(2.dp))
+                                    Text(
+                                        text = tab.label,
+                                        style = MaterialTheme.typography.labelMedium.copy(
+                                            fontWeight = FontWeight.Medium
+                                        ),
+                                        color = tokens.pillInactiveContent,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier.graphicsLayer {
+                                            val p = collapseProgress().coerceIn(0f, 1f)
+                                            alpha = (1f - p / 0.30f).coerceIn(0f, 1f)
+                                        }
+                                    )
+                                }
                             }
                         }
                     }
+
+                    // 3) ACTIVE LAYER: Filled icons + bold labels, clipped strictly INSIDE the capsule & scaled up to 1.2x
+                    Row(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .clearAndSetSemantics {}
+                            .graphicsLayer {
+                                val p = collapseProgress().coerceIn(0f, 1f)
+                                alpha = if (p <= 0.01f) 1f else (1f - (p - 0.01f) / 0.24f).coerceIn(0f, 1f)
+                                val lift = if (enableSlidingCapsule && p <= 0.01f) liftAnim.value else 0f
+                                renderEffect = if (lift > 0.06f) {
+                                    val cx = if (isScrubbingState.value) dragCenterXState.floatValue else capsuleCenterAnim.value
+                                    val metrics = computeCapsuleMetrics(
+                                        centerX = cx,
+                                        trackHeightPx = trackHeightPx,
+                                        tabWidthPx = tabWidthPx,
+                                        restInsetPx = restInsetPx,
+                                        lift = lift
+                                    )
+                                    refractionEffect.build(metrics, lift, maxRefractionPx)
+                                } else {
+                                    null
+                                }
+                            }
+                            .drawWithContent {
+                                val p = collapseProgress().coerceIn(0f, 1f)
+                                if (p > 0.26f) return@drawWithContent
+                                val lift = if (enableSlidingCapsule && p <= 0.01f) liftAnim.value else 0f
+                                val cx = when {
+                                    !enableSlidingCapsule -> restCenterX
+                                    isScrubbingState.value -> dragCenterXState.floatValue
+                                    else -> capsuleCenterAnim.value
+                                }
+                                val metrics = computeCapsuleMetrics(
+                                    centerX = cx,
+                                    trackHeightPx = size.height,
+                                    tabWidthPx = tabWidthPx,
+                                    restInsetPx = restInsetPx,
+                                    lift = lift
+                                )
+                                writeCapsulePath(activeClipPath, metrics)
+                                clipPath(path = activeClipPath, clipOp = ClipOp.Intersect) {
+                                    val contentScale = 1f + 0.20f * lift
+                                    scale(
+                                        scaleX = contentScale,
+                                        scaleY = contentScale,
+                                        pivot = Offset(metrics.centerX, metrics.centerY)
+                                    ) {
+                                        this@drawWithContent.drawContent()
+                                    }
+                                }
+                            }
+                    ) {
+                        tabs.forEachIndexed { index, tab ->
+                            Box(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .fillMaxHeight(),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Column(
+                                    horizontalAlignment = Alignment.CenterHorizontally,
+                                    verticalArrangement = Arrangement.Center
+                                ) {
+                                    Icon(
+                                        imageVector = filledIcons[index],
+                                        contentDescription = null,
+                                        tint = tokens.pillActiveContent,
+                                        modifier = Modifier
+                                            .size(22.dp)
+                                            .graphicsLayer {
+                                                val p = collapseProgress().coerceIn(0f, 1f)
+                                                if (index == 0) {
+                                                    translationX = homeShiftXPx * p
+                                                    translationY = iconRecenterYPx * (p / 0.45f).coerceIn(0f, 1f)
+                                                } else {
+                                                    alpha = (1f - p / 0.45f).coerceIn(0f, 1f)
+                                                }
+                                            }
+                                    )
+                                    Spacer(Modifier.height(2.dp))
+                                    Text(
+                                        text = tab.label,
+                                        style = MaterialTheme.typography.labelMedium.copy(
+                                            fontWeight = FontWeight.Bold
+                                        ),
+                                        color = tokens.pillActiveContent,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier.graphicsLayer {
+                                            val p = collapseProgress().coerceIn(0f, 1f)
+                                            alpha = (1f - p / 0.30f).coerceIn(0f, 1f)
+                                        }
+                                    )
+                                }
+                            }
+                        }
+                    }
+
+                    // 4) Specular glass rim + Fresnel edge highlights rendered cleanly above active layer
+                    Spacer(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .drawBehind {
+                                val p = collapseProgress().coerceIn(0f, 1f)
+                                val capsuleAlpha = (1f - p / 0.30f).coerceIn(0f, 1f)
+                                if (capsuleAlpha <= 0.005f) return@drawBehind
+                                val lift = if (enableSlidingCapsule && p <= 0.01f) liftAnim.value else 0f
+                                val cx = when {
+                                    !enableSlidingCapsule -> restCenterX
+                                    isScrubbingState.value -> dragCenterXState.floatValue
+                                    else -> capsuleCenterAnim.value
+                                }
+                                val metrics = computeCapsuleMetrics(
+                                    centerX = cx,
+                                    trackHeightPx = size.height,
+                                    tabWidthPx = tabWidthPx,
+                                    restInsetPx = restInsetPx,
+                                    lift = lift
+                                )
+                                drawLiquidGlassCapsuleRim(
+                                    m = metrics,
+                                    lift = lift,
+                                    alpha = capsuleAlpha,
+                                    tokens = tokens,
+                                    restBorderPx = restBorderPx,
+                                    liftedBorderPx = liftedBorderPx,
+                                    innerRimPx = innerRimPx,
+                                    innerRimInsetPx = innerRimInsetPx
+                                )
+                            }
+                    )
+                }
+            }
+
+            // Separate Circular Search Button anchored to the right edge of the shrinking nav capsule
+            if (hasSearch) {
+                val searchShape = remember { CircleShape }
+                val searchInteraction = remember { MutableInteractionSource() }
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.CenterEnd)
+                        .size(DockMetrics.SearchButtonSize)
+                        .minimumInteractiveComponentSize()
+                        .testTag("bottom_search_button")
+                        .graphicsLayer {
+                            val p = collapseProgress().coerceIn(0f, 1f)
+                            val t = (p / 0.45f).coerceIn(0f, 1f)
+                            translationX = -p * shrinkDeltaPx
+                            val s = 1f - 0.25f * t // shrinks to 0.75
+                            scaleX = s
+                            scaleY = s
+                            alpha = 1f - t // disappears at p = 0.45
+                        }
+                        .shadow(
+                            elevation = 8.dp,
+                            shape = searchShape,
+                            ambientColor = trackShadowColor,
+                            spotColor = trackShadowColor
+                        )
+                        .clip(searchShape)
+                        .background(tokens.pillBarBackground)
+                        .border(1.dp, tokens.pillBarBorder, searchShape)
+                        .pointerInput(onSearchClick) {
+                            awaitEachGesture {
+                                if (collapseProgress() >= 0.45f) return@awaitEachGesture
+                                val down = awaitFirstDown(requireUnconsumed = false)
+                                var cancelled = false
+                                while (true) {
+                                    val event = awaitPointerEvent()
+                                    val change = event.changes.firstOrNull { it.id == down.id }
+                                        ?: event.changes.firstOrNull()
+                                    if (change == null) {
+                                        cancelled = true
+                                        break
+                                    }
+                                    if (!change.pressed) break
+                                    if ((change.position - down.position).getDistance() > viewConfiguration.touchSlop) {
+                                        cancelled = true
+                                    }
+                                }
+                                if (!cancelled && collapseProgress() < 0.45f) {
+                                    onSearchClick?.invoke()
+                                }
+                            }
+                        }
+                        .clickable(
+                            interactionSource = searchInteraction,
+                            indication = ripple(bounded = true, color = tokens.accent.copy(alpha = 0.25f)),
+                            enabled = false,
+                            onClick = {}
+                        )
+                        .semantics {
+                            role = Role.Button
+                            contentDescription = "Cari file"
+                            onClick(label = "Cari file") {
+                                if (collapseProgress() < 0.45f) {
+                                    onSearchClick?.invoke()
+                                    true
+                                } else false
+                            }
+                        },
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Search,
+                        contentDescription = stringResource(R.string.cd_search),
+                        tint = tokens.textPrimary,
+                        modifier = Modifier.size(23.dp)
+                    )
                 }
             }
         }

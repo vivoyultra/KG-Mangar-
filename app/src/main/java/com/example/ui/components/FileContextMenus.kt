@@ -581,7 +581,13 @@ private fun PopupMenuActionRow(
         modifier = Modifier
             .fillMaxWidth()
             .heightIn(min = 48.dp)
-            .gsapReveal(index = index, slideYDp = 8.dp, startScale = 0.985f, durationMs = KgMotion.TEXT_MS, staggerMs = 14L)
+            .gsapReveal(
+                index = index,
+                slideYDp = 12.dp,
+                startScale = 0.985f,
+                durationMs = KgMotion.TEXT_MS,
+                staggerMs = KgMotion.TEXT_STAGGER_MS
+            )
             .clip(RoundedCornerShape(14.dp))
             .clickable(
                 interactionSource = remember { MutableInteractionSource() },

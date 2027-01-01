@@ -79,8 +79,10 @@ import com.example.data.model.AppMotionLevel
 import com.example.ui.theme.KgMotion
 import com.example.ui.theme.LocalGlassTokens
 import com.example.ui.theme.LocalMotionLevel
+import com.example.ui.components.LocalBottomBarClearance
 import com.example.ui.theme.gsapReveal
 import com.example.ui.theme.gsapScrollReveal
+import com.example.ui.theme.gsapTextReveal
 import com.example.util.formatStorageGb
 import java.io.File
 
@@ -114,14 +116,19 @@ fun HomeScreen(
             modifier = Modifier
                 .fillMaxSize()
                 .widthIn(max = 640.dp),
-            contentPadding = PaddingValues(start = 20.dp, end = 20.dp, top = 8.dp, bottom = 112.dp),
+            contentPadding = PaddingValues(
+                start = 20.dp,
+                end = 20.dp,
+                top = 8.dp,
+                bottom = LocalBottomBarClearance.current
+            ),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             // Section: Kategori
             item(key = "home_cat_header", contentType = "header") {
                 SectionHeading(
                     text = stringResource(R.string.section_categories),
-                    modifier = Modifier.gsapReveal(index = 0)
+                    modifier = Modifier.gsapTextReveal(index = 0)
                 )
             }
             item(key = "home_cat_grid", contentType = "tile_grid") {
@@ -129,8 +136,7 @@ fun HomeScreen(
                     verticalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
                     Row(
-                        horizontalArrangement = Arrangement.spacedBy(12.dp),
-                        modifier = Modifier.gsapReveal(index = 1)
+                        horizontalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
                         LiquidTileCard(
                             icon = Icons.Rounded.Image,
@@ -139,7 +145,7 @@ fun HomeScreen(
                             subtitle = stringResource(R.string.browse_subtitle),
                             testTag = "category_images",
                             onClick = { onCategoryClick(FileCategory.IMAGES) },
-                            modifier = Modifier.weight(1f)
+                            modifier = Modifier.weight(1f).gsapReveal(index = 1)
                         )
                         LiquidTileCard(
                             icon = Icons.Rounded.Videocam,
@@ -148,12 +154,11 @@ fun HomeScreen(
                             subtitle = stringResource(R.string.browse_subtitle),
                             testTag = "category_videos",
                             onClick = { onCategoryClick(FileCategory.VIDEOS) },
-                            modifier = Modifier.weight(1f)
+                            modifier = Modifier.weight(1f).gsapReveal(index = 2)
                         )
                     }
                     Row(
-                        horizontalArrangement = Arrangement.spacedBy(12.dp),
-                        modifier = Modifier.gsapReveal(index = 2)
+                        horizontalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
                         LiquidTileCard(
                             icon = Icons.Rounded.MusicNote,
@@ -162,7 +167,7 @@ fun HomeScreen(
                             subtitle = stringResource(R.string.browse_subtitle),
                             testTag = "category_audio",
                             onClick = { onCategoryClick(FileCategory.AUDIO) },
-                            modifier = Modifier.weight(1f)
+                            modifier = Modifier.weight(1f).gsapReveal(index = 3)
                         )
                         LiquidTileCard(
                             icon = Icons.Rounded.Description,
@@ -171,12 +176,11 @@ fun HomeScreen(
                             subtitle = stringResource(R.string.browse_subtitle),
                             testTag = "category_documents",
                             onClick = { onCategoryClick(FileCategory.DOCUMENTS) },
-                            modifier = Modifier.weight(1f)
+                            modifier = Modifier.weight(1f).gsapReveal(index = 4)
                         )
                     }
                     Row(
-                        horizontalArrangement = Arrangement.spacedBy(12.dp),
-                        modifier = Modifier.gsapReveal(index = 3)
+                        horizontalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
                         LiquidTileCard(
                             icon = Icons.Rounded.FolderZip,
@@ -185,7 +189,7 @@ fun HomeScreen(
                             subtitle = stringResource(R.string.browse_subtitle),
                             testTag = "category_archives",
                             onClick = { onCategoryClick(FileCategory.ARCHIVES) },
-                            modifier = Modifier.weight(1f)
+                            modifier = Modifier.weight(1f).gsapReveal(index = 5)
                         )
                         LiquidTileCard(
                             icon = Icons.Rounded.Android,
@@ -194,7 +198,7 @@ fun HomeScreen(
                             subtitle = stringResource(R.string.browse_subtitle),
                             testTag = "category_apps",
                             onClick = { onCategoryClick(FileCategory.APPS) },
-                            modifier = Modifier.weight(1f)
+                            modifier = Modifier.weight(1f).gsapReveal(index = 6)
                         )
                     }
                 }
@@ -202,7 +206,7 @@ fun HomeScreen(
 
             // Section: Gambar terbaru
             item(key = "home_recent_header", contentType = "header") {
-                Column(modifier = Modifier.gsapReveal(index = 3)) {
+                Column(modifier = Modifier.gsapTextReveal(index = 7)) {
                     Spacer(Modifier.height(6.dp))
                     SectionHeading(stringResource(R.string.section_recent_images))
                 }
@@ -213,7 +217,7 @@ fun HomeScreen(
                         text = stringResource(R.string.recent_images_empty),
                         style = MaterialTheme.typography.bodyLarge,
                         color = tokens.textSecondary,
-                        modifier = Modifier.padding(vertical = 10.dp).gsapReveal(index = 4)
+                        modifier = Modifier.padding(vertical = 10.dp).gsapTextReveal(index = 8)
                     )
                 } else {
                     val thumbShape = remember { RoundedCornerShape(18.dp) }
@@ -250,7 +254,7 @@ fun HomeScreen(
 
             // Section: Penyimpanan
             item(key = "home_storage_header", contentType = "header") {
-                Column(modifier = Modifier.gsapReveal(index = 4)) {
+                Column(modifier = Modifier.gsapTextReveal(index = 8)) {
                     Spacer(Modifier.height(6.dp))
                     SectionHeading(stringResource(R.string.section_storage))
                 }
@@ -270,8 +274,7 @@ fun HomeScreen(
                     verticalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
                     Row(
-                        horizontalArrangement = Arrangement.spacedBy(12.dp),
-                        modifier = Modifier.gsapReveal(index = 5)
+                        horizontalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
                         LiquidTileCard(
                             icon = Icons.Rounded.Smartphone,
@@ -281,7 +284,7 @@ fun HomeScreen(
                             progress = if (internalStorage.totalBytes > 0L) internalStorage.usedFraction else null,
                             testTag = "storage_internal_card",
                             onClick = onInternalStorageClick,
-                            modifier = Modifier.weight(1f)
+                            modifier = Modifier.weight(1f).gsapReveal(index = 9)
                         )
                         LiquidTileCard(
                             icon = Icons.Rounded.SdStorage,
@@ -291,12 +294,11 @@ fun HomeScreen(
                             progress = if (sdCardStorage.isAvailable && sdCardStorage.totalBytes > 0L) sdCardStorage.usedFraction else null,
                             testTag = "storage_sd_card",
                             onClick = onSdCardClick,
-                            modifier = Modifier.weight(1f)
+                            modifier = Modifier.weight(1f).gsapReveal(index = 10)
                         )
                     }
                     Row(
-                        horizontalArrangement = Arrangement.spacedBy(12.dp),
-                        modifier = Modifier.gsapReveal(index = 6)
+                        horizontalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
                         LiquidTileCard(
                             icon = Icons.Rounded.CloudUpload,
@@ -305,7 +307,7 @@ fun HomeScreen(
                             subtitle = stringResource(R.string.storage_cloud_sub),
                             testTag = "storage_cloud_card",
                             onClick = onCloudClick,
-                            modifier = Modifier.weight(1f)
+                            modifier = Modifier.weight(1f).gsapReveal(index = 11)
                         )
                         LiquidTileCard(
                             icon = Icons.AutoMirrored.Rounded.Send,
@@ -314,7 +316,7 @@ fun HomeScreen(
                             subtitle = stringResource(R.string.storage_scanner_sub),
                             testTag = "storage_share_card",
                             onClick = onShareClick,
-                            modifier = Modifier.weight(1f)
+                            modifier = Modifier.weight(1f).gsapReveal(index = 12)
                         )
                     }
                 }
@@ -324,7 +326,7 @@ fun HomeScreen(
             item {
                 Spacer(Modifier.height(6.dp))
                 Row(
-                    modifier = Modifier.fillMaxWidth().gsapReveal(index = 6),
+                    modifier = Modifier.fillMaxWidth().gsapTextReveal(index = 0),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.SpaceBetween
                 ) {
@@ -387,8 +389,7 @@ fun HomeScreen(
             }
             item(key = "home_other_grid", contentType = "tile_grid") {
                 Row(
-                    horizontalArrangement = Arrangement.spacedBy(12.dp),
-                    modifier = Modifier.gsapReveal(index = 7)
+                    horizontalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
                     LiquidTileCard(
                         icon = Icons.Rounded.Folder,
@@ -397,7 +398,7 @@ fun HomeScreen(
                         subtitle = if (vaultCount > 0) "$vaultCount file terkunci" else null,
                         testTag = "other_safe_folder_card",
                         onClick = onSafeFolderClick,
-                        modifier = Modifier.weight(1f)
+                        modifier = Modifier.weight(1f).gsapReveal(index = 1)
                     )
                     LiquidTileCard(
                         icon = Icons.Rounded.DeleteOutline,
@@ -406,7 +407,7 @@ fun HomeScreen(
                         subtitle = if (trashCount > 0) "$trashCount item" else null,
                         testTag = "other_trash_card",
                         onClick = onTrashClick,
-                        modifier = Modifier.weight(1f)
+                        modifier = Modifier.weight(1f).gsapReveal(index = 2)
                     )
                 }
             }
