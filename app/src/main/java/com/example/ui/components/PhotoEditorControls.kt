@@ -4,8 +4,8 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.gestures.detectHorizontalDragGestures
-import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -39,6 +39,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -94,6 +95,10 @@ fun EditorRulerSlider(
     val normalized = ((value - minValue) / range).coerceIn(0f, 1f)
     val hasZero = minValue < 0f && maxValue > 0f
 
+    val latestValue by rememberUpdatedState(value)
+    val latestOnValueChange by rememberUpdatedState(onValueChange)
+    val latestTrackWidthPx by rememberUpdatedState(trackWidthPx)
+
     Row(
         modifier = modifier
             .fillMaxWidth()
@@ -122,25 +127,56 @@ fun EditorRulerSlider(
                 .height(48.dp)
                 .onSizeChanged { trackWidthPx = it.width.toFloat().coerceAtLeast(1f) }
                 .pointerInput(minValue, maxValue) {
-                    detectTapGestures { offset ->
-                        val frac = (offset.x / trackWidthPx).coerceIn(0f, 1f)
-                        val raw = minValue + frac * range
-                        val snapped = if (hasZero && abs(raw) < range * 0.015f) 0f else raw
-                        if (snapped == 0f && value != 0f) {
-                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                    val slop = viewConfiguration.touchSlop * 0.45f
+                    awaitEachGesture {
+                        val down = awaitFirstDown(requireUnconsumed = false)
+                        val downX = down.position.x
+                        val w = latestTrackWidthPx.coerceAtLeast(1f)
+                        val startValue = latestValue
+                        var lastEmitted = startValue
+                        var isDragging = false
+
+                        down.consume()
+                        while (true) {
+                            val event = awaitPointerEvent()
+                            val change = event.changes.firstOrNull { it.id == down.id }
+                                ?: event.changes.firstOrNull()
+                                ?: break
+
+                            if (!change.pressed) {
+                                if (!isDragging) {
+                                    // Crisp tap-to-jump when finger lifts without dragging
+                                    val frac = (downX / w).coerceIn(0f, 1f)
+                                    val raw = minValue + frac * range
+                                    val snapped = if (hasZero && abs(raw) < range * 0.008f) 0f else raw
+                                    if (snapped == 0f && lastEmitted != 0f) {
+                                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                    }
+                                    latestOnValueChange(snapped)
+                                }
+                                change.consume()
+                                break
+                            }
+
+                            val deltaX = change.position.x - downX
+                            if (!isDragging && abs(deltaX) > slop) {
+                                isDragging = true
+                            }
+                            if (isDragging) {
+                                val currentW = latestTrackWidthPx.coerceAtLeast(1f)
+                                val raw = (startValue + (deltaX / currentW) * range)
+                                    .coerceIn(minValue, maxValue)
+                                val snapped = if (hasZero && abs(raw) < range * 0.004f) 0f else raw
+                                if (snapped == 0f && lastEmitted != 0f) {
+                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                }
+                                if (snapped != lastEmitted) {
+                                    lastEmitted = snapped
+                                    latestOnValueChange(snapped)
+                                }
+                                change.consume()
+                            }
                         }
-                        onValueChange(snapped)
-                    }
-                }
-                .pointerInput(minValue, maxValue) {
-                    detectHorizontalDragGestures { _, dragAmount ->
-                        val delta = (dragAmount / trackWidthPx) * range
-                        val raw = (value + delta).coerceIn(minValue, maxValue)
-                        val snapped = if (hasZero && abs(raw) < range * 0.012f) 0f else raw
-                        if (snapped == 0f && value != 0f) {
-                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                        }
-                        onValueChange(snapped)
                     }
                 },
             contentAlignment = Alignment.Center

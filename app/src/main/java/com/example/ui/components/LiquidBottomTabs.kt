@@ -186,19 +186,23 @@ fun LiquidBottomTabs(
     val press = remember { Animatable(0f) }
     val jelly = remember { Animatable(0f) }
     var pressed by remember { mutableStateOf(false) }
+    var isGliding by remember { mutableStateOf(false) }
+    var glideToken by remember { mutableStateOf(0L) }
 
     var positionJob by remember { mutableStateOf<Job?>(null) }
     var pressJob by remember { mutableStateOf<Job?>(null) }
     var isInitialized by remember { mutableStateOf(false) }
 
-    // Single frame-driven jelly controller — runs ONLY while `pressed == true`, settles to 0 on release
-    LaunchedEffect(pressed) {
-        if (!pressed) {
+    // Single frame-driven jelly controller — runs ONLY while pressed OR actively gliding between tabs,
+    // settles smoothly back to 0 when stopped, and exits completely when idle (zero idle animations).
+    LaunchedEffect(pressed || isGliding) {
+        if (!pressed && !isGliding) {
             jelly.animateTo(0f, spring(0.5f, 300f))
             return@LaunchedEffect
         }
         var last = position.value
         var lastTime = withFrameNanos { it }
+        var jellyJob: Job? = null
         while (true) {
             val now = withFrameNanos { it }
             val seconds = (now - lastTime) / 1e9f
@@ -209,7 +213,8 @@ fun LiquidBottomTabs(
             val speed = (position.value - last) / seconds // tab per detik
             last = position.value
             lastTime = now
-            launch {
+            jellyJob?.cancel()
+            jellyJob = launch {
                 jelly.animateTo((speed * 0.05f).coerceIn(-0.2f, 0.2f), spring(0.5f, 300f))
             }
         }
@@ -241,20 +246,46 @@ fun LiquidBottomTabs(
     LaunchedEffect(safeSelectedIndex, enableSlidingCapsule, motionLevel) {
         val target = safeSelectedIndex.toFloat()
         if (!isInitialized || !enableSlidingCapsule || motionLevel == AppMotionLevel.OFF) {
+            glideToken++
             positionJob?.cancel()
             pressJob?.cancel()
             pressed = false
+            isGliding = false
             position.snapTo(target)
             press.snapTo(0f)
             jelly.snapTo(0f)
             isInitialized = true
         } else if (!pressed && abs(position.targetValue - target) > 0.01f) {
+            val myToken = ++glideToken
+            val distanceTabs = abs(target - position.value)
+            isGliding = true
             positionJob?.cancel()
             positionJob = scope.launch(start = CoroutineStart.UNDISPATCHED) {
-                position.animateTo(
-                    targetValue = target,
-                    animationSpec = spring(dampingRatio = 1.0f, stiffness = 1000f)
-                )
+                try {
+                    position.animateTo(
+                        targetValue = target,
+                        animationSpec = spring(dampingRatio = 0.84f, stiffness = 210f)
+                    )
+                } finally {
+                    if (glideToken == myToken) isGliding = false
+                }
+            }
+            if (distanceTabs > 0.05f) {
+                val liftHoldMs = (110L + (distanceTabs * 25f).toLong()).coerceAtMost(195L)
+                pressJob?.cancel()
+                pressJob = scope.launch(start = CoroutineStart.UNDISPATCHED) {
+                    launch {
+                        press.animateTo(
+                            targetValue = 1f,
+                            animationSpec = spring(dampingRatio = 0.86f, stiffness = 320f)
+                        )
+                    }
+                    kotlinx.coroutines.delay(liftHoldMs)
+                    press.animateTo(
+                        targetValue = 0f,
+                        animationSpec = spring(dampingRatio = 0.88f, stiffness = 240f)
+                    )
+                }
             }
         }
     }
@@ -464,6 +495,8 @@ fun LiquidBottomTabs(
                                 } finally {
                                     pressed = false
                                     if (abortedByCollapse) {
+                                        glideToken++
+                                        isGliding = false
                                         positionJob?.cancel()
                                         pressJob?.cancel()
                                         scope.launch(start = CoroutineStart.UNDISPATCHED) {
@@ -478,20 +511,50 @@ fun LiquidBottomTabs(
                                             downTabIndex
                                         }
                                         val targetPos = targetTabIndex.toFloat()
+                                        val distanceTabs = abs(targetPos - position.value)
+                                        val myToken = ++glideToken
 
+                                        isGliding = distanceTabs > 0.02f
                                         positionJob?.cancel()
                                         positionJob = scope.launch(start = CoroutineStart.UNDISPATCHED) {
-                                            position.animateTo(
-                                                targetValue = targetPos,
-                                                animationSpec = spring(dampingRatio = 1.0f, stiffness = 1000f)
-                                            )
+                                            try {
+                                                position.animateTo(
+                                                    targetValue = targetPos,
+                                                    animationSpec = if (isDragging) {
+                                                        spring(dampingRatio = 0.88f, stiffness = 360f)
+                                                    } else {
+                                                        // Silky, soft, fluid glide on tap (e.g. Beranda -> Tentang)
+                                                        spring(dampingRatio = 0.84f, stiffness = 210f)
+                                                    }
+                                                )
+                                            } finally {
+                                                if (glideToken == myToken) isGliding = false
+                                            }
                                         }
+
                                         pressJob?.cancel()
                                         pressJob = scope.launch(start = CoroutineStart.UNDISPATCHED) {
-                                            press.animateTo(
-                                                targetValue = 0f,
-                                                animationSpec = spring(dampingRatio = 1.0f, stiffness = 1000f)
-                                            )
+                                            if (!isDragging && distanceTabs > 0.05f) {
+                                                // Smooth floating lens arc during tap glide instead of snapping flat
+                                                val liftHoldMs = (110L + (distanceTabs * 25f).toLong()).coerceAtMost(195L)
+                                                val liftJob = launch {
+                                                    press.animateTo(
+                                                        targetValue = 1f,
+                                                        animationSpec = spring(dampingRatio = 0.86f, stiffness = 320f)
+                                                    )
+                                                }
+                                                kotlinx.coroutines.delay(liftHoldMs)
+                                                liftJob.cancel()
+                                                press.animateTo(
+                                                    targetValue = 0f,
+                                                    animationSpec = spring(dampingRatio = 0.88f, stiffness = 240f)
+                                                )
+                                            } else {
+                                                press.animateTo(
+                                                    targetValue = 0f,
+                                                    animationSpec = spring(dampingRatio = 0.88f, stiffness = 320f)
+                                                )
+                                            }
                                         }
 
                                         // Switch page immediately on finger release (never during drag/cancel)

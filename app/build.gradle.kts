@@ -17,8 +17,8 @@ android {
     applicationId = "com.kgmanager.file"
     minSdk = 24
     targetSdk = 37
-    versionCode = 16
-    versionName = "2.7.3"
+    versionCode = 18
+    versionName = "2.7.5"
 
     val geminiApiKey = run {
       fun readProp(fileName: String, key: String): String? {

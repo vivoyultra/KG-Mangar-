@@ -92,6 +92,7 @@ import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -517,6 +518,8 @@ fun PhotoEditorScreen(
                 val displayH = if (imgRatio > boxRatio) previewBoxW / imgRatio else previewBoxH
                 val displayWDp = with(density) { displayW.toDp() }
                 val displayHDp = with(density) { displayH.toDp() }
+                val latestDisplayW by rememberUpdatedState(displayW)
+                val latestDisplayH by rememberUpdatedState(displayH)
 
                 val straightenZoom = computeStraightenZoomScale(editState.straightenDegrees, displayW, displayH)
                 val showGrid = isDraggingCrop ||
@@ -672,24 +675,29 @@ fun PhotoEditorScreen(
                                         (item.yFraction * displayH - 28f).roundToInt()
                                     )
                                 }
-                                .pointerInput(item.id, displayW, displayH) {
-                                    detectDragGestures { change, drag ->
-                                        change.consume()
-                                        val dx = drag.x / displayW
-                                        val dy = drag.y / displayH
-                                        updateState(recordUndo = false) { st ->
-                                            st.copy(
-                                                textItems = st.textItems.map { ti ->
-                                                    if (ti.id == item.id) {
-                                                        ti.copy(
-                                                            xFraction = (ti.xFraction + dx).coerceIn(0.08f, 0.92f),
-                                                            yFraction = (ti.yFraction + dy).coerceIn(0.08f, 0.92f)
-                                                        )
-                                                    } else ti
-                                                }
-                                            )
+                                .pointerInput(item.id) {
+                                    detectDragGestures(
+                                        onDragStart = { pushUndo(editState) },
+                                        onDrag = { change, drag ->
+                                            change.consume()
+                                            val w = latestDisplayW.coerceAtLeast(1f)
+                                            val h = latestDisplayH.coerceAtLeast(1f)
+                                            val dx = drag.x / w
+                                            val dy = drag.y / h
+                                            updateState(recordUndo = false) { st ->
+                                                st.copy(
+                                                    textItems = st.textItems.map { ti ->
+                                                        if (ti.id == item.id) {
+                                                            ti.copy(
+                                                                xFraction = (ti.xFraction + dx).coerceIn(0.08f, 0.92f),
+                                                                yFraction = (ti.yFraction + dy).coerceIn(0.08f, 0.92f)
+                                                            )
+                                                        } else ti
+                                                    }
+                                                )
+                                            }
                                         }
-                                    }
+                                    )
                                 }
                                 .padding(horizontal = 8.dp, vertical = 4.dp)
                         ) {
@@ -704,35 +712,42 @@ fun PhotoEditorScreen(
 
                     // Interactive Markup drawing surface
                     val currentMarkupTool = activeMarkupTool
+                    val latestMarkupTool by rememberUpdatedState(currentMarkupTool)
+                    val latestMarkupColor by rememberUpdatedState(selectedMarkupColor)
                     if (activeTab == PhotoEditorTab.MARKUP && currentMarkupTool != null && currentMarkupTool != MarkupTool.TEXT) {
                         Box(
                             modifier = Modifier
                                 .fillMaxSize()
-                                .pointerInput(currentMarkupTool, selectedMarkupColor, displayW, displayH) {
+                                .pointerInput(Unit) {
                                     detectDragGestures(
                                         onDragStart = { start ->
-                                            val nx = (start.x / displayW).coerceIn(0f, 1f)
-                                            val ny = (start.y / displayH).coerceIn(0f, 1f)
+                                            val w = latestDisplayW.coerceAtLeast(1f)
+                                            val h = latestDisplayH.coerceAtLeast(1f)
+                                            val nx = (start.x / w).coerceIn(0f, 1f)
+                                            val ny = (start.y / h).coerceIn(0f, 1f)
                                             activeStrokePoints = listOf(Offset(nx, ny))
                                         },
                                         onDrag = { change, _ ->
                                             change.consume()
-                                            val nx = (change.position.x / displayW).coerceIn(0f, 1f)
-                                            val ny = (change.position.y / displayH).coerceIn(0f, 1f)
+                                            val w = latestDisplayW.coerceAtLeast(1f)
+                                            val h = latestDisplayH.coerceAtLeast(1f)
+                                            val nx = (change.position.x / w).coerceIn(0f, 1f)
+                                            val ny = (change.position.y / h).coerceIn(0f, 1f)
                                             activeStrokePoints = activeStrokePoints + Offset(nx, ny)
                                         },
                                         onDragEnd = {
-                                            if (activeStrokePoints.isNotEmpty()) {
-                                                val wFrac = when (currentMarkupTool) {
+                                            val tool = latestMarkupTool
+                                            if (tool != null && activeStrokePoints.isNotEmpty()) {
+                                                val wFrac = when (tool) {
                                                     MarkupTool.HIGHLIGHTER -> 0.042f
                                                     MarkupTool.BLUR_MOSAIC -> 0.068f
                                                     else -> 0.012f
                                                 }
                                                 val newStroke = MarkupStroke(
                                                     id = nextMarkupId++,
-                                                    tool = currentMarkupTool,
+                                                    tool = tool,
                                                     points = activeStrokePoints,
-                                                    colorArgb = selectedMarkupColor,
+                                                    colorArgb = latestMarkupColor,
                                                     widthFraction = wFrac
                                                 )
                                                 updateState { it.copy(strokes = it.strokes + newStroke) }
@@ -804,7 +819,7 @@ fun PhotoEditorScreen(
                                     modifier = Modifier
                                         .offset { IntOffset((pos.x - halfPx).roundToInt(), (pos.y - halfPx).roundToInt()) }
                                         .size(handleSize)
-                                        .pointerInput(handle, displayW, displayH) {
+                                        .pointerInput(handle) {
                                             detectDragGestures(
                                                 onDragStart = {
                                                     pushUndo(editState)
@@ -814,8 +829,10 @@ fun PhotoEditorScreen(
                                                 onDragCancel = { isDraggingCrop = false },
                                                 onDrag = { change, drag ->
                                                     change.consume()
-                                                    val dx = drag.x / displayW
-                                                    val dy = drag.y / displayH
+                                                    val w = latestDisplayW.coerceAtLeast(1f)
+                                                    val h = latestDisplayH.coerceAtLeast(1f)
+                                                    val dx = drag.x / w
+                                                    val dy = drag.y / h
                                                     val cur = editState.cropRect
                                                     val minGap = 0.16f
                                                     val updated = when (handle) {
