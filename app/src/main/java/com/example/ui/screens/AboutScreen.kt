@@ -1,6 +1,7 @@
 package com.example.ui.screens
 
 import android.content.Context
+import android.graphics.BitmapFactory
 import android.graphics.Matrix
 import android.graphics.SurfaceTexture
 import android.media.MediaPlayer
@@ -10,6 +11,8 @@ import android.view.TextureView
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -27,6 +30,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
+import androidx.compose.material3.ripple
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -40,11 +44,18 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.FilterQuality
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.painter.BitmapPainter
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -57,6 +68,7 @@ import com.example.R
 import com.example.ui.components.AdminReleaseDialog
 import com.example.ui.components.AppUpdateCard
 import com.example.ui.components.AppUpdateUiState
+import com.example.ui.components.ChromaKeyVideoOverlay
 import com.example.ui.components.GlassCard
 import com.example.ui.components.LocalBottomBarClearance
 import com.example.ui.theme.LocalGlassTokens
@@ -82,6 +94,21 @@ fun AboutScreen(
     modifier: Modifier = Modifier
 ) {
     val tokens = LocalGlassTokens.current
+    val context = LocalContext.current
+    var showAvatarAnimation by remember { mutableStateOf(false) }
+
+    // Load original 1254x1254 nodpi emblem with high-quality filtering so brushed metal stays crisp
+    val crispEmblemPainter = remember(context) {
+        val opts = BitmapFactory.Options().apply {
+            inScaled = false
+            inPreferredConfig = android.graphics.Bitmap.Config.ARGB_8888
+        }
+        val bmp = BitmapFactory.decodeResource(context.resources, R.drawable.kagoru_emblem, opts)
+        bmp?.let {
+            it.prepareToDraw()
+            BitmapPainter(it.asImageBitmap(), filterQuality = FilterQuality.High)
+        }
+    }
 
     // Blend color for seamless bottom edge of developer banner
     val blendBg = if (tokens.isDark) tokens.orbMid else Color.Transparent
@@ -149,6 +176,7 @@ fun AboutScreen(
                         // Full-bleed looping muted widescreen black hole video using TextureView
                         LoopingVideoBackground(
                             rawResId = R.raw.kagoru_banner_video,
+                            isPaused = showAvatarAnimation,
                             modifier = Modifier.fillMaxSize()
                         )
                     }
@@ -198,10 +226,19 @@ fun AboutScreen(
                             )
                         }
                         Image(
-                            painter = painterResource(id = R.drawable.kagoru_emblem),
-                            contentDescription = stringResource(R.string.cd_kagoru_emblem),
+                            painter = crispEmblemPainter ?: painterResource(id = R.drawable.kagoru_emblem),
+                            contentDescription = stringResource(R.string.cd_kagoru_avatar_play),
                             contentScale = ContentScale.Fit,
-                            modifier = Modifier.size(94.dp)
+                            modifier = Modifier
+                                .size(94.dp)
+                                .testTag("kagoru_avatar_button")
+                                .clip(CircleShape)
+                                .semantics { role = Role.Button }
+                                .clickable(
+                                    interactionSource = remember { MutableInteractionSource() },
+                                    indication = ripple(bounded = true, color = Color.White.copy(alpha = 0.28f)),
+                                    onClick = { showAvatarAnimation = true }
+                                )
                         )
                     }
                 }
@@ -256,12 +293,20 @@ fun AboutScreen(
                 onDismiss = onDismissAdminDialog
             )
         }
+        if (showAvatarAnimation) {
+            ChromaKeyVideoOverlay(
+                rawResId = R.raw.kagoru_avatar_anim,
+                contentDescription = stringResource(R.string.cd_kagoru_emblem),
+                onDismiss = { showAvatarAnimation = false }
+            )
+        }
     }
 }
 
 @Composable
 private fun LoopingVideoBackground(
     rawResId: Int,
+    isPaused: Boolean = false,
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
@@ -270,11 +315,19 @@ private fun LoopingVideoBackground(
         LoopingVideoController(context, rawResId)
     }
 
+    LaunchedEffect(controller, isPaused) {
+        if (isPaused) {
+            controller.pause()
+        } else if (lifecycleOwner.lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) {
+            controller.resume()
+        }
+    }
+
     DisposableEffect(lifecycleOwner, controller) {
         val observer = LifecycleEventObserver { _, event ->
             when (event) {
                 Lifecycle.Event.ON_PAUSE -> controller.pause()
-                Lifecycle.Event.ON_RESUME -> controller.resume()
+                Lifecycle.Event.ON_RESUME -> if (!isPaused) controller.resume()
                 else -> Unit
             }
         }

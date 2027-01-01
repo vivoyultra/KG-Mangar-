@@ -65,6 +65,7 @@
     <string name="cd_more">Menu lainnya</string>
     <string name="cd_kagoru_banner">Banner kosmik Kagoru Studio</string>
     <string name="cd_kagoru_emblem">Logo pengembang Kagoru Studio</string>
+    <string name="cd_kagoru_avatar_play">Putar animasi logo Kagoru Studio</string>
     <string name="cd_app_logo">Logo KG Manager</string>
     <string name="cd_qr_code">Kode QR berbagi file</string>
     <string name="cloud_google_title">Cadangan Akun Google</string>
