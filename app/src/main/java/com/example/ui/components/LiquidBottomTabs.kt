@@ -16,7 +16,9 @@
  */
 package com.example.ui.components
 
+import android.os.Build
 import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.EaseOut
 import androidx.compose.animation.core.spring
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -96,6 +98,7 @@ import com.example.ui.theme.LocalGlassTokens
 import com.example.ui.theme.LocalMotionLevel
 import kotlin.math.abs
 import kotlin.math.roundToInt
+import kotlin.math.sign
 import kotlin.math.sqrt
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Job
@@ -191,6 +194,7 @@ fun LiquidBottomTabs(
     val position = remember { Animatable(safeSelectedIndex.toFloat()) }
     val press = remember { Animatable(0f) }
     val jelly = remember { Animatable(0f) }
+    val dragOffset = remember { Animatable(0f) }
     val jellyPhysics = remember { JellyPhysicsState() }
     var pressed by remember { mutableStateOf(false) }
     var isGliding by remember { mutableStateOf(false) }
@@ -198,6 +202,7 @@ fun LiquidBottomTabs(
 
     var positionJob by remember { mutableStateOf<Job?>(null) }
     var pressJob by remember { mutableStateOf<Job?>(null) }
+    var dragOffsetJob by remember { mutableStateOf<Job?>(null) }
     var isInitialized by remember { mutableStateOf(false) }
 
     // Single frame-driven jelly controller — steps exact spring(0.5f, 300f) directly inside
@@ -264,11 +269,14 @@ fun LiquidBottomTabs(
     val restInsetPx = remember(density) { with(density) { restInsetDp.toPx() } }
     val iconRecenterYPx = remember(density) { with(density) { 8.dp.toPx() } }
     val trackBorderPx = remember(density) { with(density) { 1.dp.toPx() } }
-    val restBorderPx = remember(density) { with(density) { 1.0.dp.toPx() } }
-    val liftedBorderPx = remember(density) { with(density) { 1.4.dp.toPx() } }
-    val innerRimPx = remember(density) { with(density) { 0.7.dp.toPx() } }
-    val innerRimInsetPx = remember(density) { with(density) { 1.6.dp.toPx() } }
-    val maxRefractionPx = remember(density) { with(density) { 3.2.dp.toPx() } }
+    val restBorderPx = remember(density) { with(density) { 0.85.dp.toPx() } }
+    val liftedBorderPx = remember(density) { with(density) { 1.25.dp.toPx() } }
+    val innerRimPx = remember(density) { with(density) { 0.65.dp.toPx() } }
+    val innerRimInsetPx = remember(density) { with(density) { 1.2.dp.toPx() } }
+    val lensHeightPx = remember(density) { with(density) { 10.dp.toPx() } }
+    val lensAmountPx = remember(density) { with(density) { 14.dp.toPx() } }
+    val innerShadowMaxPx = remember(density) { with(density) { 8.dp.toPx() } }
+    val outerShadowMaxPx = remember(density) { with(density) { 6.dp.toPx() } }
 
     val drawCache = rememberLiquidGlassDrawCache(
         isDark = tokens.isDark,
@@ -287,12 +295,14 @@ fun LiquidBottomTabs(
             glideToken++
             positionJob?.cancel()
             pressJob?.cancel()
+            dragOffsetJob?.cancel()
             pressed = false
             isGliding = false
             jellyPhysics.velocity = 0f
             position.snapTo(target)
             press.snapTo(0f)
             jelly.snapTo(0f)
+            dragOffset.snapTo(0f)
             isInitialized = true
         } else if (!pressed && abs(position.targetValue - target) > 0.01f) {
             val myToken = ++glideToken
@@ -389,7 +399,19 @@ fun LiquidBottomTabs(
                     .graphicsLayer {
                         clip = false
                         val p = collapseProgress().coerceIn(0f, 1f)
-                        transformOrigin = TransformOrigin(0f, 0.5f)
+                        if (p <= 0.01f && size.width > 0f) {
+                            transformOrigin = TransformOrigin.Center
+                            val f = (dragOffset.value / size.width).coerceIn(-1f, 1f)
+                            translationX = 4.dp.toPx() * sign(f) * EaseOut.transform(abs(f))
+                            val s = lerp(1f, 1f + 16.dp.toPx() / size.width, press.value)
+                            scaleX = s
+                            scaleY = s
+                        } else {
+                            transformOrigin = TransformOrigin(0f, 0.5f)
+                            translationX = 0f
+                            scaleX = 1f
+                            scaleY = 1f
+                        }
                         alpha = 1f - ((p - 0.88f) / 0.12f).coerceIn(0f, 1f)
                     }
             ) {
@@ -486,6 +508,7 @@ fun LiquidBottomTabs(
 
                                 var isDragging = false
                                 var lastHoverTab = downTabIndex
+                                var prevDragX = downX
                                 var abortedByCollapse = false
                                 var pointerReleased = false
 
@@ -517,9 +540,17 @@ fun LiquidBottomTabs(
                                         val pointerX = change.position.x
                                         if (!isDragging && abs(pointerX - downX) > touchSlop) {
                                             isDragging = true
+                                            prevDragX = pointerX
                                         }
 
                                         if (isDragging) {
+                                            val dragDeltaX = pointerX - prevDragX
+                                            prevDragX = pointerX
+                                            dragOffsetJob?.cancel()
+                                            dragOffsetJob = scope.launch(start = CoroutineStart.UNDISPATCHED) {
+                                                dragOffset.snapTo(dragOffset.value + dragDeltaX)
+                                            }
+
                                             // Continuously update `position` in tab units following finger 1:1
                                             val targetPos = ((pointerX - tabWidthPx * 0.5f) / tabWidthPx)
                                                 .coerceIn(0f, lastIndexFloat)
@@ -544,12 +575,26 @@ fun LiquidBottomTabs(
                                         jellyPhysics.velocity = 0f
                                         positionJob?.cancel()
                                         pressJob?.cancel()
+                                        dragOffsetJob?.cancel()
                                         scope.launch(start = CoroutineStart.UNDISPATCHED) {
                                             position.snapTo(safeSelectedIndex.toFloat())
                                             press.snapTo(0f)
                                             jelly.snapTo(0f)
+                                            dragOffset.snapTo(0f)
                                         }
                                     } else {
+                                        dragOffsetJob?.cancel()
+                                        dragOffsetJob = scope.launch(start = CoroutineStart.UNDISPATCHED) {
+                                            dragOffset.animateTo(
+                                                targetValue = 0f,
+                                                animationSpec = spring(
+                                                    dampingRatio = 1f,
+                                                    stiffness = 300f,
+                                                    visibilityThreshold = 0.5f
+                                                ),
+                                                initialVelocity = dragOffset.velocity
+                                            )
+                                        }
                                         val targetTabIndex = if (isDragging) {
                                             position.value.roundToInt().coerceIn(0, tabs.lastIndex)
                                         } else {
@@ -735,7 +780,7 @@ fun LiquidBottomTabs(
                                     val p = collapseProgress().coerceIn(0f, 1f)
                                     alpha = if (p <= 0.01f) 1f else (1f - (p - 0.01f) / 0.24f).coerceIn(0f, 1f)
                                     val pressVal = if (enableSlidingCapsule && p <= 0.01f) press.value else 0f
-                                    renderEffect = if (pressVal > 0.06f && tokens.enableBlur) {
+                                    renderEffect = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && pressVal > 0.02f) {
                                         writeCapsuleMetricsFromJelly(
                                             out = drawCache.metrics,
                                             positionTab = position.value,
@@ -748,8 +793,8 @@ fun LiquidBottomTabs(
                                         refractionEffect.build(
                                             metrics = drawCache.metrics,
                                             pressProgress = pressVal,
-                                            maxStrengthPx = maxRefractionPx,
-                                            enableBlur = tokens.enableBlur
+                                            refractionHeightPx = lensHeightPx,
+                                            refractionAmountPx = lensAmountPx
                                         )
                                     } else {
                                         null
@@ -839,7 +884,9 @@ fun LiquidBottomTabs(
                                     m = drawCache.metrics,
                                     pressProgress = pressVal,
                                     alpha = capsuleAlpha,
-                                    tokens = tokens
+                                    tokens = tokens,
+                                    innerShadowMaxPx = innerShadowMaxPx,
+                                    outerShadowMaxPx = outerShadowMaxPx
                                 )
                             }
                     )

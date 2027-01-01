@@ -620,6 +620,8 @@ private fun UpdatePopupHost(vm: KgManagerViewModel) {
         errorMessage = if (updateState.isError) updateState.statusMessage else null,
         onDownloadAndInstall = vm::downloadAndInstallUpdate,
         onInstallNow = vm::installDownloadedApk,
+        onCancelDownload = vm::cancelUpdateDownload,
+        onMoveToBackground = vm::moveUpdateDownloadToBackground,
         onOpenInBrowser = vm::openUpdateLinkInBrowser,
         onDismiss = vm::dismissUpdateDialog
     )

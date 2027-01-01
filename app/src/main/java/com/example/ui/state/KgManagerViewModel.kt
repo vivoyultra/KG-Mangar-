@@ -50,6 +50,7 @@ import com.example.data.update.UpdateReleaseInfo
 import com.example.ui.components.AppUpdateUiState
 import com.example.util.guessMimeType
 import com.google.firebase.auth.FirebaseUser
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
@@ -1385,6 +1386,7 @@ class KgManagerViewModel(application: Application) : AndroidViewModel(applicatio
     // Zero-link Firestore In-App Updater + Admin Release Panel
     private val _updateState = MutableStateFlow(AppUpdateUiState())
     val updateState: StateFlow<AppUpdateUiState> = _updateState.asStateFlow()
+    private var updateDownloadJob: Job? = null
 
     val isAdminUser: StateFlow<Boolean> = authUser.map { user ->
         appReleaseRepo.isAdminUser(user)
@@ -1442,6 +1444,30 @@ class KgManagerViewModel(application: Application) : AndroidViewModel(applicatio
         if (!_updateState.value.isDownloading) {
             _updateState.value = _updateState.value.copy(showUpdateDialog = false)
         }
+    }
+
+    fun moveUpdateDownloadToBackground() {
+        if (!_updateState.value.isDownloading) return
+        _updateState.value = _updateState.value.copy(showUpdateDialog = false)
+        _messages.tryEmit("Mengunduh pembaruan di latar belakang…")
+    }
+
+    fun cancelUpdateDownload() {
+        val job = updateDownloadJob
+        updateDownloadJob = null
+        job?.cancel()
+        val release = _updateState.value.availableRelease
+        _updateState.value = _updateState.value.copy(
+            isDownloading = false,
+            downloadProgress = 0f,
+            downloadedBytes = 0L,
+            totalBytes = release?.apkSizeBytes ?: 0L,
+            downloadedApk = null,
+            isError = false,
+            showUpdateDialog = false,
+            statusMessage = release?.let { "Pembaruan tersedia: v${it.versionName}" }
+        )
+        _messages.tryEmit("Unduhan pembaruan dibatalkan")
     }
 
     fun openAvailableUpdateDialog() {
@@ -1805,35 +1831,51 @@ class KgManagerViewModel(application: Application) : AndroidViewModel(applicatio
             statusMessage = "Mengunduh v${release.versionName}…"
         )
 
-        viewModelScope.launch {
-            when (
-                val dl = AppUpdateChecker.downloadApk(
-                    context = getApplication(),
-                    release = release
-                ) { progress, downloaded, total ->
-                    _updateState.value = _updateState.value.copy(
-                        downloadProgress = progress,
-                        downloadedBytes = downloaded,
-                        totalBytes = total
-                    )
+        updateDownloadJob?.cancel()
+        updateDownloadJob = viewModelScope.launch {
+            try {
+                when (
+                    val dl = AppUpdateChecker.downloadApk(
+                        context = getApplication(),
+                        release = release
+                    ) { progress, downloaded, total ->
+                        if (_updateState.value.isDownloading) {
+                            _updateState.value = _updateState.value.copy(
+                                downloadProgress = progress,
+                                downloadedBytes = downloaded,
+                                totalBytes = total
+                            )
+                        }
+                    }
+                ) {
+                    is ApkDownloadResult.Success -> {
+                        _updateState.value = _updateState.value.copy(
+                            isDownloading = false,
+                            downloadProgress = 1f,
+                            downloadedApk = dl.file,
+                            showUpdateDialog = true,
+                            isError = false,
+                            statusMessage = "APK siap dipasang (v${release.versionName})"
+                        )
+                        installDownloadedApk(dl.file)
+                    }
+                    is ApkDownloadResult.Error -> {
+                        val wasInBackground = !_updateState.value.showUpdateDialog
+                        _updateState.value = _updateState.value.copy(
+                            isDownloading = false,
+                            isError = true,
+                            showUpdateDialog = true,
+                            statusMessage = dl.message
+                        )
+                        if (wasInBackground) {
+                            _messages.tryEmit(dl.message)
+                        }
+                    }
                 }
-            ) {
-                is ApkDownloadResult.Success -> {
-                    _updateState.value = _updateState.value.copy(
-                        isDownloading = false,
-                        downloadProgress = 1f,
-                        downloadedApk = dl.file,
-                        statusMessage = "APK siap dipasang (v${release.versionName})"
-                    )
-                    installDownloadedApk(dl.file)
-                }
-                is ApkDownloadResult.Error -> {
-                    _updateState.value = _updateState.value.copy(
-                        isDownloading = false,
-                        isError = true,
-                        statusMessage = dl.message
-                    )
-                }
+            } catch (_: CancellationException) {
+                // State is already reset by cancelUpdateDownload().
+            } finally {
+                updateDownloadJob = null
             }
         }
     }

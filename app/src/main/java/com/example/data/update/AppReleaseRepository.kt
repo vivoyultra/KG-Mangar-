@@ -65,7 +65,7 @@ class AppReleaseRepository(private val context: Context) {
             val versionCode = (snapshot.get("versionCode") as? Number)?.toInt()?.coerceAtLeast(0)
                 ?: snapshot.getString("versionCode")?.trim()?.toIntOrNull()?.coerceAtLeast(0)
                 ?: 0
-            val changelog = snapshot.getString("changelog")?.trim().orEmpty()
+            val changelog = AppUpdateChecker.sanitizeChangelog(snapshot.getString("changelog").orEmpty())
             val apkUrl = snapshot.getString("apkUrl")?.trim()?.takeIf { it.startsWith("https://", ignoreCase = true) }
             val releasePageUrl = snapshot.getString("releasePageUrl")?.trim()?.takeIf { it.startsWith("https://", ignoreCase = true) }
             val apkFileName = snapshot.getString("apkFileName")?.trim()?.takeIf { it.isNotBlank() }

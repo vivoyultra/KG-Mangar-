@@ -1,5 +1,6 @@
 package com.example.ui.components
 
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
@@ -24,6 +25,7 @@ import androidx.compose.material.icons.automirrored.rounded.OpenInNew
 import androidx.compose.material.icons.rounded.AdminPanelSettings
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.CheckCircle
+import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.CloudDownload
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Download
@@ -601,6 +603,8 @@ fun UpdateAvailableDialog(
     errorMessage: String?,
     onDownloadAndInstall: () -> Unit,
     onInstallNow: (File) -> Unit,
+    onCancelDownload: () -> Unit,
+    onMoveToBackground: () -> Unit,
     onOpenInBrowser: (String) -> Unit,
     onDismiss: () -> Unit
 ) {
@@ -608,7 +612,7 @@ fun UpdateAvailableDialog(
     val dialogShape = RoundedCornerShape(28.dp)
 
     Dialog(
-        onDismissRequest = { if (!isDownloading) onDismiss() },
+        onDismissRequest = { if (isDownloading) onMoveToBackground() else onDismiss() },
         properties = DialogProperties(usePlatformDefaultWidth = false)
     ) {
         Box(
@@ -729,61 +733,113 @@ fun UpdateAvailableDialog(
                 }
 
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    if (downloadedApk != null && downloadedApk.exists()) {
+                    val browserUrl = release.releasePageUrl ?: release.apkDownloadUrl
+                    if (isDownloading) {
                         Button(
-                            onClick = { onInstallNow(downloadedApk) },
+                            onClick = onMoveToBackground,
                             shape = RoundedCornerShape(16.dp),
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .height(48.dp)
-                                .testTag("install_downloaded_apk_button")
+                                .testTag("background_update_button")
                         ) {
-                            Icon(Icons.Rounded.InstallMobile, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Icon(Icons.Rounded.CloudDownload, contentDescription = null, modifier = Modifier.size(18.dp))
                             Spacer(Modifier.width(8.dp))
-                            Text("Pasang Sekarang")
+                            Text(
+                                text = "Update Latar Belakang",
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
                         }
-                    } else if (release.apkDownloadUrl != null) {
-                        Button(
-                            onClick = onDownloadAndInstall,
-                            enabled = !isDownloading,
-                            shape = RoundedCornerShape(16.dp),
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .height(48.dp)
-                                .testTag("download_update_apk_button")
-                        ) {
-                            Icon(Icons.Rounded.Download, contentDescription = null, modifier = Modifier.size(18.dp))
-                            Spacer(Modifier.width(8.dp))
-                            Text(if (isDownloading) "Mengunduh…" else "Update Sekarang")
-                        }
-                    }
 
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(10.dp)
-                    ) {
-                        val browserUrl = release.releasePageUrl ?: release.apkDownloadUrl
-                        if (browserUrl != null) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
                             OutlinedButton(
-                                onClick = { onOpenInBrowser(browserUrl) },
+                                onClick = onCancelDownload,
                                 shape = RoundedCornerShape(14.dp),
+                                colors = ButtonDefaults.outlinedButtonColors(
+                                    contentColor = Color(0xFFDC2626)
+                                ),
+                                border = BorderStroke(1.dp, Color(0xFFDC2626).copy(alpha = 0.55f)),
                                 modifier = Modifier
                                     .weight(1f)
                                     .height(48.dp)
+                                    .testTag("cancel_update_download_button")
                             ) {
-                                Icon(Icons.AutoMirrored.Rounded.OpenInNew, contentDescription = null, modifier = Modifier.size(16.dp))
+                                Icon(Icons.Rounded.Close, contentDescription = null, modifier = Modifier.size(16.dp))
                                 Spacer(Modifier.width(6.dp))
-                                Text("Buka Link")
+                                Text("Batal", maxLines = 1)
+                            }
+                            if (browserUrl != null) {
+                                OutlinedButton(
+                                    onClick = { onOpenInBrowser(browserUrl) },
+                                    shape = RoundedCornerShape(14.dp),
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .height(48.dp)
+                                ) {
+                                    Icon(Icons.AutoMirrored.Rounded.OpenInNew, contentDescription = null, modifier = Modifier.size(16.dp))
+                                    Spacer(Modifier.width(6.dp))
+                                    Text("Buka Link", maxLines = 1)
+                                }
                             }
                         }
-                        TextButton(
-                            onClick = onDismiss,
-                            enabled = !isDownloading,
-                            modifier = Modifier
-                                .height(48.dp)
-                                .then(if (browserUrl == null) Modifier.fillMaxWidth() else Modifier)
+                    } else {
+                        if (downloadedApk != null && downloadedApk.exists()) {
+                            Button(
+                                onClick = { onInstallNow(downloadedApk) },
+                                shape = RoundedCornerShape(16.dp),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(48.dp)
+                                    .testTag("install_downloaded_apk_button")
+                            ) {
+                                Icon(Icons.Rounded.InstallMobile, contentDescription = null, modifier = Modifier.size(18.dp))
+                                Spacer(Modifier.width(8.dp))
+                                Text("Pasang Sekarang")
+                            }
+                        } else if (release.apkDownloadUrl != null) {
+                            Button(
+                                onClick = onDownloadAndInstall,
+                                shape = RoundedCornerShape(16.dp),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(48.dp)
+                                    .testTag("download_update_apk_button")
+                            ) {
+                                Icon(Icons.Rounded.Download, contentDescription = null, modifier = Modifier.size(18.dp))
+                                Spacer(Modifier.width(8.dp))
+                                Text("Update Sekarang")
+                            }
+                        }
+
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
                         ) {
-                            Text("Nanti")
+                            if (browserUrl != null) {
+                                OutlinedButton(
+                                    onClick = { onOpenInBrowser(browserUrl) },
+                                    shape = RoundedCornerShape(14.dp),
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .height(48.dp)
+                                ) {
+                                    Icon(Icons.AutoMirrored.Rounded.OpenInNew, contentDescription = null, modifier = Modifier.size(16.dp))
+                                    Spacer(Modifier.width(6.dp))
+                                    Text("Buka Link")
+                                }
+                            }
+                            TextButton(
+                                onClick = onDismiss,
+                                modifier = Modifier
+                                    .height(48.dp)
+                                    .then(if (browserUrl == null) Modifier.fillMaxWidth() else Modifier)
+                            ) {
+                                Text("Nanti")
+                            }
                         }
                     }
                 }

@@ -1,8 +1,16 @@
 # Catatan Pembaruan KG Manager
 
-## v2.7.10
-- Memperbaiki popup pembaruan agar selalu menampilkan penjelasan perubahan yang jelas, bukan tautan GitHub mentah
-- Menambahkan pembacaan penjelasan pembaruan otomatis dari `RELEASE_NOTES.md` termasuk rangkuman lintas versi
+## v2.8.1
+- Menambahkan tombol Batal saat mengunduh pembaruan agar proses unduhan dapat dihentikan kapan saja
+- Menambahkan tombol Update Latar Belakang agar kamu bisa tetap menggunakan KG Manager selama unduhan berlangsung
+- Popup pembaruan otomatis muncul kembali saat unduhan latar belakang selesai dan pemasang sistem terbuka
+
+## v2.8.0
+- Tampilan baru Editor Foto KG Studio bergaya Liquid Glass dengan aksen biru-cyan modern
+- Animasi balik gambar (horizontal/vertikal) dan putar 90° kini lebih halus dan lembut dengan efek 3D
+- Penyempurnaan slider penggaris, bilah tab mengambang, dan transisi antar menu di dalam Editor Foto
+- Popup pembaruan kini selalu menampilkan penjelasan perubahan dalam Bahasa Indonesia, bukan tautan GitHub mentah
+- Perbaikan alur rilis GitHub agar catatan pembaruan langsung terpasang di setiap rilis baru
 
 ## v2.7.9
 - Tampilan baru Editor Foto KG Studio dengan gaya Liquid Glass modern dan nuansa biru-cyan

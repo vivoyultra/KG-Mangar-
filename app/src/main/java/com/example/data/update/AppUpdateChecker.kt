@@ -210,6 +210,7 @@ object AppUpdateChecker {
                 FileOutputStream(targetFile).use { output ->
                     val buffer = ByteArray(16 * 1024)
                     while (true) {
+                        currentCoroutineContext().ensureActive()
                         val read = input.read(buffer)
                         if (read <= 0) break
                         downloaded += read
@@ -236,6 +237,9 @@ object AppUpdateChecker {
 
             onProgress(1f, downloaded, if (totalBytes > 0L) totalBytes else downloaded)
             ApkDownloadResult.Success(targetFile)
+        } catch (e: CancellationException) {
+            runCatching { targetFile.delete() }
+            throw e
         } catch (_: java.net.SocketTimeoutException) {
             runCatching { targetFile.delete() }
             ApkDownloadResult.Error("Unduhan habis waktu. Periksa koneksi lalu coba lagi.")
