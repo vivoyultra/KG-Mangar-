@@ -174,7 +174,7 @@ fun AppUpdateCard(
                         text = subtitle,
                         style = MaterialTheme.typography.bodySmall,
                         color = if (updateState.isError) Color(0xFFDC2626) else tokens.textSecondary,
-                        maxLines = 2,
+                        maxLines = if (updateState.isError) 6 else 2,
                         overflow = TextOverflow.Ellipsis
                     )
                 }

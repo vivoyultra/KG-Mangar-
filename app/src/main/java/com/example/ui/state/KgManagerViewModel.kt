@@ -1502,13 +1502,21 @@ class KgManagerViewModel(application: Application) : AndroidViewModel(applicatio
                         }
                     }
                 }
-            }.onFailure {
+            }.onFailure { e ->
                 if (!isAutoCheck) {
+                    val detail = e.localizedMessage?.takeIf { it.isNotBlank() }
+                        ?: e.message?.takeIf { it.isNotBlank() }
+                        ?: e.javaClass.simpleName
+                    val codePrefix = if (e is com.google.firebase.firestore.FirebaseFirestoreException) {
+                        "[${e.code}] "
+                    } else {
+                        ""
+                    }
                     _updateState.value = _updateState.value.copy(
                         isChecking = false,
                         isUpToDate = false,
                         isError = true,
-                        statusMessage = "Gagal memeriksa pembaruan. Periksa koneksi internet."
+                        statusMessage = "Gagal memeriksa pembaruan: $codePrefix$detail"
                     )
                 }
             }

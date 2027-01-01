@@ -977,6 +977,7 @@ fun FloatingGlassNavBar(
                                 var isDragging = false
                                 var lastHoverTab = downTabIndex
                                 var abortedByCollapse = false
+                                var pointerReleased = false
 
                                 // 1. PRESS: Lift capsule immediately (160ms ease-out => 1.37x capsule, 1.04x bar)
                                 activeGestureJob = scope.launch {
@@ -996,7 +997,11 @@ fun FloatingGlassNavBar(
                                         }
                                         val change = event.changes.firstOrNull { it.id == down.id }
                                             ?: event.changes.firstOrNull()
-                                        if (change == null || !change.pressed) break
+                                        if (change == null) break
+                                        if (!change.pressed) {
+                                            pointerReleased = true
+                                            break
+                                        }
 
                                         val pointerX = change.position.x
                                         if (!isDragging && abs(pointerX - downX) > touchSlop) {
@@ -1113,15 +1118,15 @@ fun FloatingGlassNavBar(
                                                         animationSpec = tween(150, easing = CapsuleEaseOut)
                                                     )
                                                 }
-                                                // Switch page AFTER settling (100ms crossfade in MainActivity)
-                                                if (gestureToken == myToken && collapseProgress() <= 0.01f) {
-                                                    onSelectTab(tabs[targetTabIndex])
-                                                }
                                             } finally {
                                                 if (gestureToken == myToken) {
                                                     activeGestureJob = null
                                                 }
                                             }
+                                        }
+                                        // Switch page immediately on tap/release (never during drag or cancellation)
+                                        if (pointerReleased && gestureToken == myToken && collapseProgress() <= 0.01f) {
+                                            onSelectTab(tabs[targetTabIndex])
                                         }
                                     }
                                 }

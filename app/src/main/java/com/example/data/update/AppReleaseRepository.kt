@@ -62,13 +62,17 @@ class AppReleaseRepository(private val context: Context) {
             }
             val rawVersion = snapshot.getString("versionName")?.trim().orEmpty()
             val cleanVersion = rawVersion.removePrefix("v").removePrefix("V").trim()
-            val versionCode = (snapshot.getLong("versionCode") ?: 0L).toInt().coerceAtLeast(0)
+            val versionCode = (snapshot.get("versionCode") as? Number)?.toInt()?.coerceAtLeast(0)
+                ?: snapshot.getString("versionCode")?.trim()?.toIntOrNull()?.coerceAtLeast(0)
+                ?: 0
             val changelog = snapshot.getString("changelog")?.trim().orEmpty()
             val apkUrl = snapshot.getString("apkUrl")?.trim()?.takeIf { it.startsWith("https://", ignoreCase = true) }
             val releasePageUrl = snapshot.getString("releasePageUrl")?.trim()?.takeIf { it.startsWith("https://", ignoreCase = true) }
             val apkFileName = snapshot.getString("apkFileName")?.trim()?.takeIf { it.isNotBlank() }
                 ?: "KG-Manager-v${cleanVersion.ifBlank { "latest" }}.apk"
-            val apkSizeBytes = (snapshot.getLong("apkSizeBytes") ?: 0L).coerceAtLeast(0L)
+            val apkSizeBytes = (snapshot.get("apkSizeBytes") as? Number)?.toLong()?.coerceAtLeast(0L)
+                ?: snapshot.getString("apkSizeBytes")?.trim()?.toLongOrNull()?.coerceAtLeast(0L)
+                ?: 0L
 
             val isNewer = when {
                 versionCode > 0 && currentVersionCode > 0 && versionCode != currentVersionCode ->

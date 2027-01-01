@@ -47,6 +47,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.Send
+import androidx.compose.material.icons.rounded.Android
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.CropFree
@@ -89,9 +90,12 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.LocalLifecycleOwner
+import coil.compose.rememberAsyncImagePainter
 import com.example.data.model.FileCategory
 import com.example.data.model.FileEntry
 import com.example.data.model.ServerStatus
+import com.example.data.repository.InstalledAppInfo
+import com.example.data.repository.InstalledAppsRepository
 import com.example.data.repository.StorageRepository
 import com.example.ui.components.GlassBackHeader
 import com.example.ui.components.GlassCard
@@ -429,6 +433,7 @@ private fun ShareSendContent(
     onStartShare: (List<FileEntry>) -> Unit,
     onStopShare: () -> Unit
 ) {
+    val context = LocalContext.current
     val tokens = LocalGlassTokens.current
     val categories = remember {
         listOf(
@@ -442,6 +447,7 @@ private fun ShareSendContent(
     }
     var selectedCategory by remember { mutableStateOf(FileCategory.IMAGES) }
     var availableItems by remember { mutableStateOf<List<FileEntry>>(emptyList()) }
+    var installedAppsCache by remember { mutableStateOf<List<InstalledAppInfo>?>(null) }
     var isLoading by remember { mutableStateOf(false) }
     val selectedMap = remember { mutableStateOf<LinkedHashMap<String, FileEntry>>(LinkedHashMap()) }
 
@@ -452,6 +458,22 @@ private fun ShareSendContent(
     }
 
     LaunchedEffect(selectedCategory, hasAllFilesAccess) {
+        if (selectedCategory == FileCategory.APPS) {
+            if (installedAppsCache == null) {
+                isLoading = true
+                installedAppsCache = InstalledAppsRepository.loadInstalledApps(context)
+                    .filter { app ->
+                        !app.isSystemApp &&
+                            app.apkSourcePath.isNotBlank() &&
+                            runCatching {
+                                val f = File(app.apkSourcePath)
+                                f.exists() && f.canRead()
+                            }.getOrDefault(false)
+                    }
+                isLoading = false
+            }
+            return@LaunchedEffect
+        }
         if (!hasAllFilesAccess) return@LaunchedEffect
         isLoading = true
         val mode = com.example.data.model.CategorySortMode.NEWEST_FIRST
@@ -600,9 +622,91 @@ private fun ShareSendContent(
 
         // File list
         Box(modifier = Modifier.weight(1f)) {
+            val currentApps = installedAppsCache.orEmpty()
             if (isLoading) {
                 Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                     CircularProgressIndicator(color = tokens.accent)
+                }
+            } else if (selectedCategory == FileCategory.APPS && currentApps.isEmpty()) {
+                Box(Modifier.fillMaxSize().padding(28.dp), contentAlignment = Alignment.Center) {
+                    Text("Belum ada aplikasi terinstal ditemukan.", color = tokens.textSecondary)
+                }
+            } else if (selectedCategory == FileCategory.APPS) {
+                LazyColumn(
+                    contentPadding = PaddingValues(start = 20.dp, end = 20.dp, top = 6.dp, bottom = 100.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    itemsIndexed(currentApps, key = { _, app -> "app:${app.packageName}" }) { idx, app ->
+                        val entryKey = "app:${app.packageName}"
+                        val isPicked = selectedMap.value.containsKey(entryKey)
+                        GlassCard(
+                            shape = RoundedCornerShape(18.dp),
+                            contentPadding = 12.dp,
+                            onClick = {
+                                val next = LinkedHashMap(selectedMap.value)
+                                if (isPicked) next.remove(entryKey) else next[entryKey] = app.toShareFileEntry()
+                                selectedMap.value = next
+                            },
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .gsapScrollReveal(index = idx)
+                                .then(
+                                    if (isPicked) Modifier.border(1.6.dp, tokens.accent, RoundedCornerShape(18.dp))
+                                    else Modifier
+                                )
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                if (app.icon != null) {
+                                    Image(
+                                        painter = rememberAsyncImagePainter(model = app.icon),
+                                        contentDescription = app.appName,
+                                        modifier = Modifier
+                                            .size(42.dp)
+                                            .clip(RoundedCornerShape(12.dp))
+                                    )
+                                } else {
+                                    Box(
+                                        modifier = Modifier
+                                            .size(42.dp)
+                                            .clip(RoundedCornerShape(12.dp))
+                                            .background(CatEmerald.copy(alpha = 0.14f)),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.Android,
+                                            contentDescription = app.appName,
+                                            tint = CatEmerald,
+                                            modifier = Modifier.size(22.dp)
+                                        )
+                                    }
+                                }
+                                Spacer(Modifier.width(12.dp))
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = app.appName,
+                                        style = MaterialTheme.typography.titleSmall,
+                                        color = tokens.textPrimary,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                    Text(
+                                        text = "v${app.versionName} · ${formatFileSize(app.sizeBytes)}",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = tokens.textSecondary
+                                    )
+                                }
+                                Icon(
+                                    imageVector = Icons.Rounded.CheckCircle,
+                                    contentDescription = if (isPicked) "Dipilih" else "Pilih",
+                                    tint = if (isPicked) tokens.accent else tokens.textSecondary.copy(alpha = 0.35f),
+                                    modifier = Modifier.size(22.dp)
+                                )
+                            }
+                        }
+                    }
                 }
             } else if (availableItems.isEmpty()) {
                 Box(Modifier.fillMaxSize().padding(28.dp), contentAlignment = Alignment.Center) {
@@ -1027,3 +1131,21 @@ private fun QrCameraPreview(
         }
     )
 }
+
+private fun InstalledAppInfo.toShareFileEntry(): FileEntry {
+    val cleanFileName = "${appName}-v${versionName}"
+        .replace(Regex("[^a-zA-Z0-9._-]"), "_")
+        .trim('_')
+        .ifBlank { packageName.replace(Regex("[^a-zA-Z0-9._-]"), "_") } + ".apk"
+    return FileEntry(
+        id = "app:$packageName",
+        name = cleanFileName,
+        path = apkSourcePath,
+        isDirectory = false,
+        sizeBytes = sizeBytes,
+        lastModified = lastUpdateTime,
+        mimeType = "application/vnd.android.package-archive",
+        isSaf = false
+    )
+}
+

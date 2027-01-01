@@ -54,6 +54,7 @@ import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PictureAsPdf
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.TextFields
+import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -536,8 +537,8 @@ fun FullscreenMediaViewer(
                         modifier = Modifier.weight(1f)
                     )
                     ViewerBottomAction(
-                        icon = Icons.Rounded.ContentCut,
-                        label = "Sunting",
+                        icon = if (entry.isImage) Icons.Rounded.Tune else Icons.Rounded.ContentCut,
+                        label = if (entry.isImage) "Edit" else "Sunting",
                         testTag = "media_action_edit",
                         onClick = {
                             runCatching { videoViewRef?.pause() }

@@ -189,7 +189,7 @@ class LocalHttpServer {
                     sendText(out, "404 Not Found", "text/plain", "File tidak ditemukan")
                     return
                 }
-                sendFile(out, file, asAttachment = true)
+                sendFile(out, file, asAttachment = true, downloadName = entry.name)
             }
             else -> sendSelectionHtml(out, list)
         }
@@ -292,9 +292,15 @@ class LocalHttpServer {
         sendText(out, "200 OK", "text/html; charset=utf-8", html)
     }
 
-    private fun sendFile(out: OutputStream, file: File, asAttachment: Boolean = false) {
-        val mime = guessMimeType(file.name)
-        val safeName = file.name.replace("\"", "")
+    private fun sendFile(
+        out: OutputStream,
+        file: File,
+        asAttachment: Boolean = false,
+        downloadName: String = file.name
+    ) {
+        val effectiveName = downloadName.ifBlank { file.name }
+        val mime = guessMimeType(effectiveName)
+        val safeName = effectiveName.replace("\"", "").replace("\r", "").replace("\n", "")
         val disposition = if (asAttachment) "attachment" else "inline"
         val header = buildString {
             append("HTTP/1.1 200 OK\r\n")
