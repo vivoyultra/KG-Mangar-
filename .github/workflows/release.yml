@@ -10,7 +10,7 @@ on:
         description: "Terbitkan juga ke halaman GitHub Releases"
         required: false
         type: boolean
-        default: false
+        default: true
 
 permissions:
   contents: write
@@ -20,7 +20,7 @@ jobs:
     name: Build Signed Release APK
     runs-on: ubuntu-latest
     env:
-      KEYSTORE_PATH: ${{ runner.temp }}/release.jks
+      KEYSTORE_PATH: /tmp/release.jks
 
     steps:
       - name: Checkout repository
@@ -76,8 +76,6 @@ jobs:
 
           printf '%s' "$KEYSTORE_BASE64" | tr -d '\n\r ' | base64 --decode > "$KEYSTORE_PATH"
 
-          # Cocokkan alias sementara di salinan CI jika keystore memakai alias selain "upload"
-          # tanpa perlu mengubah signingConfigs di app/build.gradle.kts.
           if [ -n "$KEY_ALIAS" ] && [ "$KEY_ALIAS" != "upload" ]; then
             echo "Menyelaraskan alias sementara '$KEY_ALIAS' -> 'upload' untuk penandatanganan rilis..."
             keytool -changealias \
