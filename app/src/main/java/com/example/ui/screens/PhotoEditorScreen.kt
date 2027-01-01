@@ -3,10 +3,21 @@ package com.example.ui.screens
 import android.graphics.Bitmap
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
+import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.togetherWith
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalHapticFeedback
+import kotlin.math.PI
+import kotlin.math.sin
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -178,6 +189,7 @@ fun PhotoEditorScreen(
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
+    val haptic = LocalHapticFeedback.current
     val scope = rememberCoroutineScope()
     val density = LocalDensity.current
 
@@ -264,6 +276,55 @@ fun PhotoEditorScreen(
         }
     }
 
+    // Smooth 3D flip & monotonic 90-degree rotation animations (zero stiff snapping)
+    val flipAnimY = remember { Animatable(0f) }
+    val flipAnimX = remember { Animatable(0f) }
+    val rotateTurnsAnim = remember { Animatable(0f) }
+    var lastFlipH by remember { mutableStateOf(false) }
+    var lastFlipV by remember { mutableStateOf(false) }
+    var lastQuarterTurns by remember { mutableIntStateOf(0) }
+    var continuousQuarterTurns by remember { mutableIntStateOf(0) }
+
+    LaunchedEffect(editState.flipHorizontal) {
+        if (editState.flipHorizontal != lastFlipH) {
+            lastFlipH = editState.flipHorizontal
+            val targetDeg = if (editState.flipHorizontal) 180f else 0f
+            flipAnimY.animateTo(
+                targetValue = targetDeg,
+                animationSpec = spring(dampingRatio = 0.78f, stiffness = 200f),
+                initialVelocity = flipAnimY.velocity
+            )
+        }
+    }
+
+    LaunchedEffect(editState.flipVertical) {
+        if (editState.flipVertical != lastFlipV) {
+            lastFlipV = editState.flipVertical
+            val targetDeg = if (editState.flipVertical) 180f else 0f
+            flipAnimX.animateTo(
+                targetValue = targetDeg,
+                animationSpec = spring(dampingRatio = 0.78f, stiffness = 200f),
+                initialVelocity = flipAnimX.velocity
+            )
+        }
+    }
+
+    LaunchedEffect(editState.quarterTurns) {
+        val current = ((editState.quarterTurns % 4) + 4) % 4
+        if (current != lastQuarterTurns) {
+            var delta = current - lastQuarterTurns
+            if (delta < -2) delta += 4
+            if (delta > 2) delta -= 4
+            lastQuarterTurns = current
+            continuousQuarterTurns += delta
+            rotateTurnsAnim.animateTo(
+                targetValue = continuousQuarterTurns * 90f,
+                animationSpec = spring(dampingRatio = 0.80f, stiffness = 210f),
+                initialVelocity = rotateTurnsAnim.velocity
+            )
+        }
+    }
+
     // GPU ColorFilter for locked 60fps preview while dragging sliders
     val previewColorFilter = remember(
         editState.autoMode,
@@ -309,34 +370,72 @@ fun PhotoEditorScreen(
     Column(
         modifier = modifier
             .fillMaxSize()
-            .background(PhotoEditorPalette.Background)
+            .background(PhotoEditorPalette.CanvasBackdropBrush)
+            .drawBehind {
+                // Soft ambient midnight-indigo & cyan studio glows (subtle so photo colors stay true)
+                drawCircle(
+                    brush = Brush.radialGradient(
+                        colors = listOf(Color(0x285F7CFF), Color.Transparent),
+                        center = Offset(size.width * 0.12f, size.height * 0.08f),
+                        radius = size.maxDimension * 0.45f
+                    ),
+                    radius = size.maxDimension * 0.45f,
+                    center = Offset(size.width * 0.12f, size.height * 0.08f)
+                )
+                drawCircle(
+                    brush = Brush.radialGradient(
+                        colors = listOf(Color(0x2047C5FF), Color.Transparent),
+                        center = Offset(size.width * 0.88f, size.height * 0.62f),
+                        radius = size.maxDimension * 0.40f
+                    ),
+                    radius = size.maxDimension * 0.40f,
+                    center = Offset(size.width * 0.88f, size.height * 0.62f)
+                )
+            }
             .statusBarsPadding()
             .navigationBarsPadding()
     ) {
-        // TOP BAR (hidden during dedicated Pembingkaian/Slider confirmation mode like Screenshot 2)
+        // TOP FLOATING LIQUID GLASS CAPSULE (hidden during slider confirmation mode)
         if (activeSliderMode == null) {
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 8.dp, vertical = 6.dp),
+                    .padding(horizontal = 14.dp, vertical = 6.dp)
+                    .clip(RoundedCornerShape(26.dp))
+                    .background(Color(0xA6141F3A))
+                    .border(1.dp, PhotoEditorPalette.GlassRimBrush, RoundedCornerShape(26.dp))
+                    .padding(horizontal = 6.dp, vertical = 4.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween
             ) {
-                IconButton(
-                    onClick = ::handleBackPress,
-                    modifier = Modifier.testTag("photo_editor_close_button")
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(2.dp)
                 ) {
-                    Icon(
-                        imageVector = Icons.Rounded.Close,
-                        contentDescription = "Tutup editor",
-                        tint = PhotoEditorPalette.TextPrimary,
-                        modifier = Modifier.size(24.dp)
+                    IconButton(
+                        onClick = ::handleBackPress,
+                        modifier = Modifier.testTag("photo_editor_close_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Close,
+                            contentDescription = "Tutup editor",
+                            tint = PhotoEditorPalette.TextPrimary,
+                            modifier = Modifier.size(22.dp)
+                        )
+                    }
+                    Text(
+                        text = "KG Studio",
+                        style = MaterialTheme.typography.titleSmall.copy(
+                            fontWeight = FontWeight.Bold,
+                            letterSpacing = 0.2.sp
+                        ),
+                        color = PhotoEditorPalette.TextPrimary
                     )
                 }
 
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(2.dp)
+                    horizontalArrangement = Arrangement.spacedBy(4.dp)
                 ) {
                     if (undoStack.isNotEmpty()) {
                         IconButton(
@@ -350,52 +449,60 @@ fun PhotoEditorScreen(
                             Icon(
                                 imageVector = Icons.AutoMirrored.Rounded.Undo,
                                 contentDescription = "Urungkan",
-                                tint = PhotoEditorPalette.TextPrimary,
-                                modifier = Modifier.size(22.dp)
+                                tint = PhotoEditorPalette.AccentCyan,
+                                modifier = Modifier.size(21.dp)
                             )
                         }
                     }
 
-                    Button(
-                        onClick = {
-                            if (!isSaving && sourceBitmap != null) {
-                                isSaving = true
-                                scope.launch {
-                                    val outDir = MediaAndArchiveEngine.defaultOutputDirFor(entry, primaryStorageRoot)
-                                    PhotoEditProcessor.saveEditedImage(
-                                        context = context,
-                                        entry = entry,
-                                        state = editState,
-                                        outputDir = outDir
-                                    ).onSuccess { saved ->
-                                        isSaving = false
-                                        onSavedFile(saved)
-                                    }.onFailure { err ->
-                                        isSaving = false
-                                        onMessage(err.localizedMessage ?: "Gagal menyimpan hasil edit")
+                    Box(
+                        modifier = Modifier
+                            .height(38.dp)
+                            .clip(RoundedCornerShape(50))
+                            .background(
+                                if (!isSaving && sourceBitmap != null) {
+                                    PhotoEditorPalette.AccentGradient
+                                } else {
+                                    Brush.horizontalGradient(
+                                        listOf(PhotoEditorPalette.SurfaceDark, PhotoEditorPalette.SurfaceDark)
+                                    )
+                                }
+                            )
+                            .border(1.dp, Color(0x55FFFFFF), RoundedCornerShape(50))
+                            .clickable(enabled = !isSaving && sourceBitmap != null) {
+                                if (!isSaving && sourceBitmap != null) {
+                                    isSaving = true
+                                    scope.launch {
+                                        val outDir = MediaAndArchiveEngine.defaultOutputDirFor(entry, primaryStorageRoot)
+                                        PhotoEditProcessor.saveEditedImage(
+                                            context = context,
+                                            entry = entry,
+                                            state = editState,
+                                            outputDir = outDir
+                                        ).onSuccess { saved ->
+                                            isSaving = false
+                                            onSavedFile(saved)
+                                        }.onFailure { err ->
+                                            isSaving = false
+                                            onMessage(err.localizedMessage ?: "Gagal menyimpan hasil edit")
+                                        }
                                     }
                                 }
                             }
-                        },
-                        enabled = !isSaving && sourceBitmap != null,
-                        colors = ButtonDefaults.buttonColors(
-                            containerColor = PhotoEditorPalette.ConfirmBlue,
-                            contentColor = PhotoEditorPalette.ConfirmBlueInk
-                        ),
-                        shape = RoundedCornerShape(50),
-                        modifier = Modifier
-                            .height(40.dp)
-                            .testTag("photo_editor_save_button")
+                            .padding(horizontal = 18.dp)
+                            .testTag("photo_editor_save_button"),
+                        contentAlignment = Alignment.Center
                     ) {
                         if (isSaving) {
                             CircularProgressIndicator(
-                                color = PhotoEditorPalette.ConfirmBlueInk,
+                                color = Color.White,
                                 strokeWidth = 2.dp,
                                 modifier = Modifier.size(16.dp)
                             )
                         } else {
                             Text(
                                 text = "Simpan",
+                                color = Color.White,
                                 style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold)
                             )
                         }
@@ -410,13 +517,15 @@ fun PhotoEditorScreen(
                                 imageVector = Icons.Rounded.MoreVert,
                                 contentDescription = "Menu lainnya",
                                 tint = PhotoEditorPalette.TextPrimary,
-                                modifier = Modifier.size(22.dp)
+                                modifier = Modifier.size(21.dp)
                             )
                         }
                         DropdownMenu(
                             expanded = showOverflowMenu,
                             onDismissRequest = { showOverflowMenu = false },
-                            modifier = Modifier.background(PhotoEditorPalette.SurfaceElevated)
+                            modifier = Modifier
+                                .background(PhotoEditorPalette.SurfaceElevated)
+                                .border(1.dp, PhotoEditorPalette.BorderGlass, RoundedCornerShape(12.dp))
                         ) {
                             DropdownMenuItem(
                                 text = { Text("Reset semua perubahan", color = PhotoEditorPalette.TextPrimary) },
@@ -443,29 +552,30 @@ fun PhotoEditorScreen(
             Spacer(Modifier.height(10.dp))
         }
 
-        // QUICK FLOATING TOOLBAR above photo (exact layout of Screenshots 2-11)
-        Row(
+        // UNIFIED CENTERED FLOATING GLASS QUICK-ACTION DOCK above the photo
+        Box(
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(horizontal = 16.dp, vertical = 4.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween
+            contentAlignment = Alignment.Center
         ) {
-            if (activeSliderMode == null) {
-                EditorQuickCircleIcon(
-                    icon = Icons.Rounded.Straighten,
-                    contentDescription = "Luruskan foto",
-                    active = editState.straightenDegrees != 0f,
-                    onClick = { openSliderMode(ActiveSliderSubMode.Straighten) }
-                )
-            } else {
-                Spacer(Modifier.size(38.dp))
-            }
-
             Row(
+                modifier = Modifier
+                    .clip(RoundedCornerShape(50))
+                    .background(Color(0x99131D38))
+                    .border(1.dp, PhotoEditorPalette.BorderGlass, RoundedCornerShape(50))
+                    .padding(horizontal = 8.dp, vertical = 4.dp),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                horizontalArrangement = Arrangement.spacedBy(4.dp)
             ) {
+                if (activeSliderMode == null) {
+                    EditorQuickCircleIcon(
+                        icon = Icons.Rounded.Straighten,
+                        contentDescription = "Luruskan foto",
+                        active = editState.straightenDegrees != 0f,
+                        onClick = { openSliderMode(ActiveSliderSubMode.Straighten) }
+                    )
+                }
                 AspectRatioDropdownPill(
                     selected = editState.aspectRatio,
                     onSelect = ::applyAspectRatio
@@ -474,12 +584,18 @@ fun PhotoEditorScreen(
                     icon = Icons.Rounded.Flip,
                     contentDescription = "Cerminkan horizontal",
                     active = editState.flipHorizontal,
-                    onClick = { updateState { it.copy(flipHorizontal = !it.flipHorizontal) } }
+                    onClick = {
+                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        updateState { it.copy(flipHorizontal = !it.flipHorizontal) }
+                    }
                 )
                 EditorQuickCircleIcon(
                     icon = Icons.Rounded.RotateRight,
                     contentDescription = "Putar 90 derajat",
-                    onClick = { updateState { it.copy(quarterTurns = (it.quarterTurns + 1) % 4) } }
+                    onClick = {
+                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        updateState { it.copy(quarterTurns = (it.quarterTurns + 1) % 4) }
+                    }
                 )
                 if (activeSliderMode == ActiveSliderSubMode.Straighten) {
                     EditorQuickCircleIcon(
@@ -516,8 +632,16 @@ fun PhotoEditorScreen(
 
                 val displayW = if (imgRatio > boxRatio) previewBoxW else previewBoxH * imgRatio
                 val displayH = if (imgRatio > boxRatio) previewBoxW / imgRatio else previewBoxH
-                val displayWDp = with(density) { displayW.toDp() }
-                val displayHDp = with(density) { displayH.toDp() }
+                val displayWDp by animateDpAsState(
+                    targetValue = with(density) { displayW.toDp() },
+                    animationSpec = spring(dampingRatio = 0.80f, stiffness = 240f),
+                    label = "editor_display_w"
+                )
+                val displayHDp by animateDpAsState(
+                    targetValue = with(density) { displayH.toDp() },
+                    animationSpec = spring(dampingRatio = 0.80f, stiffness = 240f),
+                    label = "editor_display_h"
+                )
                 val latestDisplayW by rememberUpdatedState(displayW)
                 val latestDisplayH by rememberUpdatedState(displayH)
 
@@ -529,10 +653,11 @@ fun PhotoEditorScreen(
                 Box(
                     modifier = Modifier
                         .size(displayWDp, displayHDp)
-                        .clip(RoundedCornerShape(4.dp))
-                        .background(Color.Black)
+                        .clip(RoundedCornerShape(14.dp))
+                        .background(Color(0xFF0A0F1F))
+                        .border(1.dp, Color(0x28CBE2FF), RoundedCornerShape(14.dp))
                 ) {
-                    // Main photo layer with instant GPU transforms + ColorMatrix
+                    // Main photo layer with silky 3D flip, smooth rotation & instant GPU ColorMatrix
                     Image(
                         bitmap = bmp.asImageBitmap(),
                         contentDescription = "Pratinjau edit foto",
@@ -541,14 +666,23 @@ fun PhotoEditorScreen(
                         modifier = Modifier
                             .fillMaxSize()
                             .graphicsLayer {
+                                val yDeg = flipAnimY.value
+                                val xDeg = flipAnimX.value
+                                val flipYRad = yDeg * (PI.toFloat() / 180f)
+                                val flipXRad = xDeg * (PI.toFloat() / 180f)
+                                val midFlip = max(abs(sin(flipYRad)), abs(sin(flipXRad)))
+                                val depthZoom = 1f - 0.12f * midFlip
                                 val perspZoomX = 1f + abs(editState.perspectiveX) * 0.004f
                                 val perspZoomY = 1f + abs(editState.perspectiveY) * 0.004f
-                                scaleX = (if (editState.flipHorizontal) -1f else 1f) * straightenZoom * perspZoomX
-                                scaleY = (if (editState.flipVertical) -1f else 1f) * straightenZoom * perspZoomY
-                                rotationZ = editState.totalRotationDegrees
-                                rotationX = editState.perspectiveY * 0.55f
-                                rotationY = -editState.perspectiveX * 0.55f
-                                cameraDistance = 14f * density.density
+                                val baseRotDelta = rotateTurnsAnim.value - (editState.quarterTurns * 90f)
+                                val spinMid = abs(sin((baseRotDelta * PI.toFloat()) / 180f))
+                                val spinCushion = 1f - 0.08f * spinMid
+                                scaleX = straightenZoom * perspZoomX * spinCushion * depthZoom
+                                scaleY = straightenZoom * perspZoomY * spinCushion * depthZoom
+                                rotationZ = rotateTurnsAnim.value + editState.straightenDegrees
+                                rotationY = yDeg - editState.perspectiveX * 0.55f
+                                rotationX = xDeg + editState.perspectiveY * 0.55f
+                                cameraDistance = 16f * density.density
                             }
                     )
 
@@ -787,10 +921,10 @@ fun PhotoEditorScreen(
                                 drawLine(gridColor, Offset(l, t + gh * 2f), Offset(r, t + gh * 2f), 1.dp.toPx())
                             }
 
-                            // Crisp white L-shaped corner handles
+                            // Luminous KG Studio L-shaped corner handles
                             val arm = 22.dp.toPx().coerceAtMost(min(r - l, b - t) * 0.35f)
                             val strokeW = 3.2.dp.toPx()
-                            val c = Color.White
+                            val c = if (isDraggingCrop) PhotoEditorPalette.AccentCyan else Color(0xF0EAF4FF)
                             // Top-Left
                             drawLine(c, Offset(l, t), Offset(l + arm, t), strokeW, StrokeCap.Round)
                             drawLine(c, Offset(l, t), Offset(l, t + arm), strokeW, StrokeCap.Round)
@@ -868,14 +1002,17 @@ fun PhotoEditorScreen(
             }
         }
 
-        // BOTTOM CONTROLS DECK
+        // BOTTOM CONTROLS DECK inside rounded Liquid Glass Studio sheet
         val subMode = activeSliderMode
+        val sheetShape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp)
         if (subMode != null) {
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .background(PhotoEditorPalette.Background)
-                    .padding(top = 6.dp),
+                    .clip(sheetShape)
+                    .background(PhotoEditorPalette.GlassSheet)
+                    .border(1.dp, PhotoEditorPalette.GlassRimBrush, sheetShape)
+                    .padding(top = 14.dp, bottom = 4.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 when (subMode) {
@@ -979,12 +1116,20 @@ fun PhotoEditorScreen(
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .background(PhotoEditorPalette.Background),
-                verticalArrangement = Arrangement.spacedBy(8.dp)
+                    .clip(sheetShape)
+                    .background(PhotoEditorPalette.GlassSheet)
+                    .border(1.dp, PhotoEditorPalette.GlassRimBrush, sheetShape)
+                    .padding(top = 12.dp, bottom = 4.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp)
             ) {
                 AnimatedContent(
                     targetState = activeTab,
-                    transitionSpec = { fadeIn(tween(150)) togetherWith fadeOut(tween(100)) },
+                    transitionSpec = {
+                        (fadeIn(tween(220)) +
+                            slideInVertically(tween(240)) { it / 6 } +
+                            scaleIn(tween(220), initialScale = 0.96f)) togetherWith
+                            (fadeOut(tween(120)) + scaleOut(tween(120), targetScale = 0.98f))
+                    },
                     label = "editor_tab_tools"
                 ) { tab ->
                     when (tab) {
@@ -1074,7 +1219,10 @@ fun PhotoEditorScreen(
                                     label = "Putar",
                                     icon = Icons.Rounded.RotateRight,
                                     hasValue = editState.quarterTurns % 4 != 0,
-                                    onClick = { updateState { it.copy(quarterTurns = (it.quarterTurns + 1) % 4) } }
+                                    onClick = {
+                                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                        updateState { it.copy(quarterTurns = (it.quarterTurns + 1) % 4) }
+                                    }
                                 )
                                 EditorToolTile(
                                     label = "Perspektif",
@@ -1086,7 +1234,10 @@ fun PhotoEditorScreen(
                                     label = "Cerminkan",
                                     icon = Icons.Rounded.Flip,
                                     hasValue = editState.flipHorizontal,
-                                    onClick = { updateState { it.copy(flipHorizontal = !it.flipHorizontal) } }
+                                    onClick = {
+                                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                        updateState { it.copy(flipHorizontal = !it.flipHorizontal) }
+                                    }
                                 )
                             }
                         }

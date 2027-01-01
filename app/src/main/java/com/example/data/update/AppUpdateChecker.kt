@@ -70,7 +70,10 @@ object AppUpdateChecker {
     private const val READ_TIMEOUT_MS = 15_000
     private const val MAX_REDIRECTS = 5
     private const val MAX_JSON_BYTES = 512 * 1024
+    private const val MAX_CHANGELOG_BYTES = 128 * 1024
     private const val MAX_APK_BYTES = 250L * 1024L * 1024L
+    private const val DEFAULT_CHANGELOG_FALLBACK =
+        "• Pembaruan performa dan stabilitas aplikasi\n• Penyempurnaan animasi dan pengalaman pengguna"
 
     fun normalizeUpdateUrl(rawInput: String): String? {
         val trimmed = rawInput.trim()
@@ -144,7 +147,16 @@ object AppUpdateChecker {
                 currentVersionName = currentVersionName,
                 currentVersionCode = currentVersionCode
             )
-            UpdateCheckResult.Success(parsed)
+            val resolvedChangelog = parsed.changelog.ifBlank {
+                fetchReleaseNotesFallback(
+                    sourceUrl = normalizedUrl,
+                    targetVersion = parsed.versionName,
+                    currentVersion = currentVersionName
+                )
+            }.ifBlank {
+                DEFAULT_CHANGELOG_FALLBACK
+            }
+            UpdateCheckResult.Success(parsed.copy(changelog = resolvedChangelog))
         } catch (e: CancellationException) {
             throw e
         } catch (_: org.json.JSONException) {
@@ -457,7 +469,7 @@ object AppUpdateChecker {
                 out.toString()
             }
             val json = JSONObject(body)
-            val notes = json.optString("body").trim()
+            val notes = sanitizeChangelog(json.optString("body"))
             val html = json.optString("html_url").takeIf { it.startsWith("https://", ignoreCase = true) }
             GithubAssetHint(
                 tagVersion = extractVersionFromText(json.optString("tag_name")).ifBlank { tagVersion },
@@ -570,11 +582,12 @@ object AppUpdateChecker {
 
         val cleanVersion = rawVersion.removePrefix("v").removePrefix("V").trim()
         val remoteVersionCode = json.optInt("versionCode", json.optInt("version_code", 0))
-        val changelog = sequenceOf(
+        val rawChangelog = sequenceOf(
             json.optString("body"),
             json.optString("changelog"),
             json.optString("notes")
         ).firstOrNull { it.isNotBlank() }?.trim().orEmpty()
+        val changelog = sanitizeChangelog(rawChangelog)
 
         var apkUrl: String? = sequenceOf(
             json.optString("apkUrl"),
@@ -624,6 +637,167 @@ object AppUpdateChecker {
             apkSizeBytes = apkSizeBytes,
             isNewer = isNewer
         )
+    }
+
+    private fun fetchReleaseNotesFallback(
+        sourceUrl: String,
+        targetVersion: String,
+        currentVersion: String
+    ): String {
+        val (owner, repo) = extractGithubOwnerRepo(sourceUrl) ?: return ""
+        val notesUrl = "https://raw.githubusercontent.com/$owner/$repo/main/RELEASE_NOTES.md"
+        var conn: HttpURLConnection? = null
+        return try {
+            conn = openHttpsWithRedirects(notesUrl, accept = "text/plain, text/markdown, */*")
+            if (conn.responseCode !in 200..299) return ""
+            val markdown = conn.inputStream.use { stream ->
+                val out = StringBuilder()
+                val buf = ByteArray(4096)
+                var total = 0
+                while (true) {
+                    val read = stream.read(buf)
+                    if (read <= 0) break
+                    total += read
+                    if (total > MAX_CHANGELOG_BYTES) break
+                    out.append(String(buf, 0, read, Charsets.UTF_8))
+                }
+                out.toString()
+            }
+            extractReleaseNotesForRange(markdown, targetVersion, currentVersion)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Throwable) {
+            ""
+        } finally {
+            runCatching { conn?.disconnect() }
+        }
+    }
+
+    private fun extractGithubOwnerRepo(url: String): Pair<String, String>? {
+        val uri = runCatching { Uri.parse(url) }.getOrNull() ?: return null
+        val host = uri.host?.lowercase() ?: return null
+        val segs = uri.pathSegments.filter { it.isNotBlank() }
+        return when {
+            host == "api.github.com" && segs.size >= 3 && segs[0] == "repos" ->
+                segs[1] to segs[2].removeSuffix(".git")
+            (host == "github.com" || host == "www.github.com") && segs.size >= 2 ->
+                segs[0] to segs[1].removeSuffix(".git")
+            else -> null
+        }
+    }
+
+    internal fun extractReleaseNotesForRange(
+        markdown: String,
+        targetVersion: String,
+        currentVersion: String
+    ): String {
+        val normalized = markdown.replace("\r\n", "\n").replace('\r', '\n')
+        val sections = mutableListOf<Pair<String, String>>()
+        var currentHeader: String? = null
+        val buffer = StringBuilder()
+
+        fun flushSection() {
+            val header = currentHeader ?: return
+            val cleaned = sanitizeChangelog(buffer.toString())
+            if (cleaned.isNotBlank()) {
+                val version = extractVersionFromText(header).ifBlank {
+                    header.removePrefix("v").removePrefix("V").trim()
+                }
+                sections += version to cleaned
+            }
+        }
+
+        for (line in normalized.lineSequence()) {
+            val trimmed = line.trim()
+            if (trimmed.startsWith("## ") && !trimmed.startsWith("### ")) {
+                flushSection()
+                currentHeader = trimmed.removePrefix("## ").trim()
+                buffer.clear()
+            } else if (currentHeader != null) {
+                buffer.append(line).append('\n')
+            }
+        }
+        flushSection()
+
+        if (sections.isEmpty()) return sanitizeChangelog(normalized)
+
+        val targetSegs = extractNumericSegments(targetVersion)
+        val currentSegs = extractNumericSegments(currentVersion)
+
+        if (targetSegs.isNotEmpty() && currentSegs.isNotEmpty() && isRemoteVersionNewer(targetVersion, currentVersion)) {
+            val inRange = sections.filter { (ver, _) ->
+                val segs = extractNumericSegments(ver)
+                segs.isNotEmpty() &&
+                    !isRemoteVersionNewer(ver, targetVersion) &&
+                    isRemoteVersionNewer(ver, currentVersion)
+            }
+            if (inRange.size == 1) {
+                return inRange.first().second
+            }
+            if (inRange.size > 1) {
+                return inRange.joinToString("\n\n") { (ver, body) ->
+                    "v${ver.removePrefix("v").removePrefix("V")}:\n$body"
+                }
+            }
+        }
+
+        val exact = sections.firstOrNull { (ver, _) ->
+            extractNumericSegments(ver).isNotEmpty() &&
+                extractNumericSegments(ver) == targetSegs &&
+                targetSegs.isNotEmpty()
+        }
+        return exact?.second ?: sections.first().second
+    }
+
+    internal fun sanitizeChangelog(raw: String): String {
+        if (raw.isBlank()) return ""
+        val normalized = raw.replace("\r\n", "\n").replace('\r', '\n')
+        val fullChangelogRegex = Regex("""^\*{0,2}full\s+changelog\*{0,2}\s*:.*$""", RegexOption.IGNORE_CASE)
+        val compareUrlOnlyRegex = Regex("""^https?://github\.com/[^/\s]+/[^/\s]+/compare/\S+$""", RegexOption.IGNORE_CASE)
+        val mdLinkRegex = Regex("""\[([^\]]+)\]\((https?://[^)]+)\)""")
+        val emptyHeadingRegex = Regex("""^(what'?s\s+changed|changelog|release\s+notes|catatan\s+pembaruan|pembaruan|new\s+contributors)\s*:?$""", RegexOption.IGNORE_CASE)
+        val versionOnlyRegex = Regex("""^v?\d+\.\d+(?:\.\d+)*$""", RegexOption.IGNORE_CASE)
+        val separatorRegex = Regex("""^[-*_]{3,}$""")
+        val bulletPrefixRegex = Regex("""^[-*+]\s+""")
+
+        val cleanedLines = mutableListOf<String>()
+        for (rawLine in normalized.lineSequence()) {
+            var line = rawLine.trim()
+            if (line.isEmpty()) {
+                if (cleanedLines.isNotEmpty() && cleanedLines.last().isNotEmpty()) {
+                    cleanedLines += ""
+                }
+                continue
+            }
+            if (fullChangelogRegex.matches(line)) continue
+            if (compareUrlOnlyRegex.matches(line)) continue
+            if (separatorRegex.matches(line)) continue
+
+            // Strip markdown heading hashes and inline emphasis
+            line = line.replace(Regex("""^#{1,6}\s+"""), "")
+            line = mdLinkRegex.replace(line, "$1")
+            line = line.replace("**", "").replace("__", "").trim()
+
+            if (line.isEmpty()) continue
+            if (emptyHeadingRegex.matches(line)) continue
+            if (versionOnlyRegex.matches(line)) continue
+
+            if (bulletPrefixRegex.containsMatchIn(line)) {
+                line = "• " + line.replaceFirst(bulletPrefixRegex, "").trim()
+            }
+            // Drop standalone "by @user in https://..." auto-generated attribution tails
+            line = line.replace(Regex("""\s+by\s+@\S+\s+in\s+https?://\S+$""", RegexOption.IGNORE_CASE), "")
+                .replace(Regex("""\s+in\s+https?://github\.com/\S+/pull/\d+$""", RegexOption.IGNORE_CASE), "")
+                .trim()
+
+            if (line.isNotEmpty() && line != "•") {
+                cleanedLines += line
+            }
+        }
+
+        while (cleanedLines.firstOrNull()?.isEmpty() == true) cleanedLines.removeAt(0)
+        while (cleanedLines.lastOrNull()?.isEmpty() == true) cleanedLines.removeAt(cleanedLines.lastIndex)
+        return cleanedLines.joinToString("\n").trim()
     }
 
     internal fun isRemoteVersionNewer(remote: String, current: String): Boolean {

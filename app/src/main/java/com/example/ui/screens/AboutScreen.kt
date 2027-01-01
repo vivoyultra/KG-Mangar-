@@ -97,14 +97,15 @@ fun AboutScreen(
     val context = LocalContext.current
     var showAvatarAnimation by remember { mutableStateOf(false) }
 
-    // Load original 1254x1254 nodpi emblem with high-quality filtering so brushed metal stays crisp
+    // Load density-matched Lanczos emblem with mipmaps + high filtering for razor-sharp edges at 94.dp
     val crispEmblemPainter = remember(context) {
         val opts = BitmapFactory.Options().apply {
-            inScaled = false
+            inScaled = true
             inPreferredConfig = android.graphics.Bitmap.Config.ARGB_8888
         }
         val bmp = BitmapFactory.decodeResource(context.resources, R.drawable.kagoru_emblem, opts)
         bmp?.let {
+            it.setHasMipMap(true)
             it.prepareToDraw()
             BitmapPainter(it.asImageBitmap(), filterQuality = FilterQuality.High)
         }
